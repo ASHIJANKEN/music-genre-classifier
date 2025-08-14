@@ -1,6 +1,2 @@
-import 'music_classifier.dart';
-import 'web_classifier.dart';
-
-MusicClassifier createTensorFlowLiteClassifier() {
-  return WebClassifier();
-}
+// Platform-specific factory using conditional exports
+export 'platform_classifier_factory_web.dart' if (dart.library.io) 'platform_classifier_factory_mobile.dart';

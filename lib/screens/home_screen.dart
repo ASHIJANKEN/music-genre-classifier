@@ -1,9 +1,9 @@
 import 'package:flutter/material.dart';
+import 'package:flutter/foundation.dart';
 import 'package:provider/provider.dart';
 import 'package:file_picker/file_picker.dart';
 import '../providers/model_provider.dart';
 import '../widgets/classification_results.dart';
-import '../widgets/audio_player_widget.dart';
 import '../widgets/model_selector.dart';
 
 class HomeScreen extends StatefulWidget {
@@ -15,6 +15,8 @@ class HomeScreen extends StatefulWidget {
 
 class _HomeScreenState extends State<HomeScreen> {
   String? _selectedAudioPath;
+  String? _selectedFileName;
+  Uint8List? _selectedFileBytes;
 
   @override
   void initState() {
@@ -45,11 +47,24 @@ class _HomeScreenState extends State<HomeScreen> {
       FilePickerResult? result = await FilePicker.platform.pickFiles(
         type: FileType.audio,
         allowMultiple: false,
+        withData: kIsWeb, // Load bytes on web
       );
 
-      if (result != null && result.files.single.path != null) {
+      if (result != null && result.files.isNotEmpty) {
+        final file = result.files.single;
+        
         setState(() {
-          _selectedAudioPath = result.files.single.path!;
+          if (kIsWeb) {
+            // On web, use bytes and filename
+            _selectedFileBytes = file.bytes;
+            _selectedFileName = file.name;
+            _selectedAudioPath = file.name; // Use filename as identifier
+          } else {
+            // On mobile/desktop, use file path
+            _selectedAudioPath = file.path;
+            _selectedFileName = file.name;
+            _selectedFileBytes = null;
+          }
         });
         
         context.read<ModelProvider>().clearLastClassification();
@@ -71,7 +86,14 @@ class _HomeScreenState extends State<HomeScreen> {
 
     try {
       final modelProvider = context.read<ModelProvider>();
-      await modelProvider.classifyAudio(_selectedAudioPath!);
+      
+      if (kIsWeb && _selectedFileBytes != null) {
+        // On web, pass filename and bytes
+        await modelProvider.classifyAudioFromBytes(_selectedFileName!, _selectedFileBytes!);
+      } else {
+        // On mobile/desktop, use file path
+        await modelProvider.classifyAudio(_selectedAudioPath!);
+      }
       
       if (mounted) {
         ScaffoldMessenger.of(context).showSnackBar(
@@ -167,7 +189,36 @@ class _HomeScreenState extends State<HomeScreen> {
                 
                 if (_selectedAudioPath != null) ...[
                   const SizedBox(height: 16),
-                  AudioPlayerWidget(audioPath: _selectedAudioPath!),
+                  Card(
+                    child: Padding(
+                      padding: const EdgeInsets.all(16.0),
+                      child: Column(
+                        crossAxisAlignment: CrossAxisAlignment.start,
+                        children: [
+                          Row(
+                            children: [
+                              const Icon(Icons.audio_file, color: Colors.blue),
+                              const SizedBox(width: 8),
+                              Expanded(
+                                child: Text(
+                                  'Selected: ${_selectedFileName ?? _selectedAudioPath!}',
+                                  style: Theme.of(context).textTheme.bodyMedium,
+                                  overflow: TextOverflow.ellipsis,
+                                ),
+                              ),
+                            ],
+                          ),
+                          if (kIsWeb) ...[
+                            const SizedBox(height: 8),
+                            Text(
+                              'File size: ${_selectedFileBytes?.length ?? 0} bytes',
+                              style: Theme.of(context).textTheme.bodySmall,
+                            ),
+                          ],
+                        ],
+                      ),
+                    ),
+                  ),
                   const SizedBox(height: 16),
                   
                   ElevatedButton.icon(

@@ -1,7 +1,6 @@
 import 'package:flutter/foundation.dart';
 import '../services/music_classifier.dart';
 import '../services/cloud_api_classifier.dart';
-import '../services/web_classifier.dart';
 import '../services/platform_classifier_factory.dart';
 import '../models/genre_classification.dart';
 
@@ -91,6 +90,29 @@ class ModelProvider extends ChangeNotifier {
       notifyListeners();
 
       final classification = await _currentClassifier!.classify(audioPath);
+      _lastClassification = classification;
+      
+      return classification;
+    } catch (e) {
+      _error = 'Classification failed: $e';
+      rethrow;
+    } finally {
+      _isClassifying = false;
+      notifyListeners();
+    }
+  }
+
+  Future<GenreClassification?> classifyAudioFromBytes(String fileName, Uint8List bytes) async {
+    if (!_isInitialized || _currentClassifier == null) {
+      throw Exception('Model not initialized');
+    }
+
+    try {
+      _isClassifying = true;
+      _error = null;
+      notifyListeners();
+
+      final classification = await _currentClassifier!.classify(fileName);
       _lastClassification = classification;
       
       return classification;

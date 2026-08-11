@@ -41,3 +41,11 @@ app.*.map.json
 /android/app/debug
 /android/app/profile
 /android/app/release
+
+# ML scaffold (ml/)
+ml/.venv/
+ml/.venv-wsl/
+ml/reference_audio/
+ml/essentia_models/
+ml/__pycache__/
+

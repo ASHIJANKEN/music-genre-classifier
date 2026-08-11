@@ -4,7 +4,7 @@ import 'package:provider/provider.dart';
 import 'package:file_picker/file_picker.dart';
 import '../providers/model_provider.dart';
 import '../widgets/classification_results.dart';
-import '../widgets/model_selector.dart';
+import '../widgets/server_settings_sheet.dart';
 
 class HomeScreen extends StatefulWidget {
   const HomeScreen({super.key});
@@ -125,7 +125,7 @@ class _HomeScreenState extends State<HomeScreen> {
           IconButton(
             icon: const Icon(Icons.settings),
             onPressed: () {
-              _showModelSelector();
+              _showServerSettings();
             },
           ),
         ],
@@ -157,20 +157,13 @@ class _HomeScreenState extends State<HomeScreen> {
                       crossAxisAlignment: CrossAxisAlignment.start,
                       children: [
                         Text(
-                          'Current Model',
+                          'Inference Server',
                           style: Theme.of(context).textTheme.titleMedium,
                         ),
                         const SizedBox(height: 8),
                         Text(
-                          modelProvider.getModelDisplayName(
-                            modelProvider.selectedModelType,
-                          ),
+                          modelProvider.serverUrl,
                           style: Theme.of(context).textTheme.bodyLarge,
-                        ),
-                        const SizedBox(height: 8),
-                        Text(
-                          'Supported Genres: ${modelProvider.getSupportedGenres().length}',
-                          style: Theme.of(context).textTheme.bodySmall,
                         ),
                       ],
                     ),
@@ -297,10 +290,11 @@ class _HomeScreenState extends State<HomeScreen> {
     );
   }
 
-  void _showModelSelector() {
+  void _showServerSettings() {
     showModalBottomSheet(
       context: context,
-      builder: (context) => const ModelSelector(),
+      isScrollControlled: true,
+      builder: (context) => const ServerSettingsSheet(),
     );
   }
 }

@@ -1,6 +1,6 @@
 # 音楽ジャンル推定アプリ 仕様書
 
-対象リポジトリ: `music-genre-classifier`（Flutterプロジェクト）
+対象リポジトリ: `music-genre-classifier`（Flutterプロジェクト + 独立したPython MLスクリプト群）
 調査日: 2026-08-11
 
 ---
@@ -8,13 +8,21 @@
 ## 1. 概要
 
 - **アプリ名（内部）**: `music_genre_classifier`
-- **表示名**: Music Genre Classifier（iOSの `CFBundleDisplayName` のみ設定。Android・Webは未設定のままテンプレート値）
-- **目的**: ユーザーが端末から音楽ファイルを選択すると、機械学習モデル（TensorFlow Lite）またはクラウドAPIによってエレクトロニック系音楽のジャンルを推定し、確信度（confidence）付きで結果を表示するアプリ。
+- **表示名**: Music Genre Classifier（`MaterialApp.title` およびiOSの `CFBundleDisplayName` に設定。Android・Webは未設定のままテンプレート値）
+- **目的**: ユーザーが端末から音楽ファイルを選択すると、自宅PC等で起動した推論サーバー（`ml/server.py`）にアップロードし、EDM系のサブジャンル（Techno / Trance / Tech House 等）を確信度（confidence）付きで推定・表示するアプリ。
 - **対応プラットフォーム**: Android / iOS / Web（Flutter単一コードベース）
 - **状態管理**: `provider` パッケージによる単一の `ChangeNotifierProvider`（`ModelProvider`）
 - **バージョン**: `1.0.0+1`（`pubspec.yaml`）
+- **推論方式**: オンデバイス推論（TFLite）は**廃止**され、LAN上のPythonサーバーにHTTPで問い合わせるクライアント/サーバー構成に一本化された（詳細は4章）。
 
-> **注記**: `README.md` はFlutterのデフォルトテンプレートのままで、プロジェクト固有の説明は記載されていません。本ドキュメントが実質的な唯一の仕様資料です。
+> **注記**: `README.md` はFlutterのデフォルトテンプレートのままで、プロジェクト固有の説明は記載されていません。本ドキュメントが実質的な唯一のFlutter側仕様資料です。ML側の設計判断・セットアップ手順は `ml/README.md` に詳しく記載されています。
+
+### ML実装方針（`CLAUDE.md`）
+
+- 自前でモデルを学習・実装する場合はPyTorchを使用する。
+- 事前学習済みモデルを特徴量抽出器として利用する場合に限り、TensorFlowベースの実装（例: Essentiaの `discogs-effnet` / `genre_discogs400`）も許容される。ただし、その埋め込みの上に構築する分類器・学習パイプライン自体はPyTorchまたはscikit-learn等の軽量MLで実装する。
+- 端末上のTFLite推論は既存の仕組みとして維持してよいが、新規に学習・変換スクリプトを追加する場合は学習パイプラインをPyTorchで実装し、必要に応じてONNX/TFLite形式へエクスポートする。
+- 現状の実装（`ml/genre_classifier.py`）はEssentia（TensorFlowベースの事前学習済みモデル）を特徴量抽出＋分類ヘッドとしてそのまま利用しており、自前の学習は行っていない（この方針上は許容される用法。追加学習を行う場合はPyTorchでの実装が必要）。
 
 ---
 
@@ -25,47 +33,60 @@ music-genre-classifier/
 ├── android/                 # Android platform project
 ├── ios/                     # iOS platform project
 ├── web/                     # Flutter Web
-├── lib/                     # Dartアプリ本体（11ファイル）
+├── lib/                     # Dartアプリ本体
 │   ├── main.dart
 │   ├── models/genre_classification.dart
-│   ├── providers/model_provider.dart
+│   ├── providers/model_provider.dart      # サーバーURLの永続化・分類呼び出し
 │   ├── screens/home_screen.dart
-│   ├── services/            # 分類器（Strategy パターン）+ プラットフォーム分岐
+│   ├── services/
+│   │   └── cloud_api_classifier.dart      # ml/server.py を叩く唯一の分類器実装
 │   └── widgets/
-├── assets/
-│   └── models/music_genre_model.tflite   # ※プレースホルダー（後述）
+│       ├── audio_player_widget.dart       # 未使用（デッドコード、後述）
+│       ├── classification_results.dart
+│       └── server_settings_sheet.dart     # 推論サーバーURL設定ボトムシート
+├── ml/                       # Flutterから独立したPython MLプロジェクト
+│   ├── README.md             # 設計判断・セットアップ手順の一次資料
+│   ├── genre_classifier.py   # Essentia (discogs-effnet + genre_discogs400) 推論本体
+│   ├── server.py             # FastAPIサーバー（/classify, /health）
+│   ├── genre_classifier_eval.py  # reference_audio/ に対する精度評価スクリプト
+│   ├── embeddings.py         # CLAP (PyTorch) embedding抽出（見送り済みアプローチ）
+│   ├── zero_shot_eval.py     # CLAP zero-shot評価（見送り済みアプローチ）
+│   ├── prompts.json          # CLAP用プロンプト定義（現状未使用）
+│   └── requirements.txt      # torch / transformers / librosa 等（CLAP側の依存のみ）
 ├── test/
-│   └── widget_test.dart     # デフォルトのスモークテスト1件のみ
+│   └── widget_test.dart      # デフォルトのスモークテスト1件のみ
+├── .claude/settings.json     # Claude Code のBash許可設定
+├── .gitignore                # Flutterビルド成果物 + ml/ の venv・モデル・参照音源を除外
 ├── pubspec.yaml / pubspec.lock
-└── README.md                # 未編集（Flutterテンプレートのまま）
+└── README.md                 # 未編集（Flutterテンプレートのまま）
 ```
 
-学習用スクリプト・Pythonコード・Notebook・データセット等は**リポジトリ内に一切存在しません**。モデルは外部で学習されたものを組み込む前提の構成ですが、実体は未投入です。
+`assets/models/` 以下のTFLiteモデルファイル、および `ModelSelector` ウィジェットは削除済み（後述）。Essentiaのモデルファイル（`ml/essentia_models/`、約20MB）と評価用音源（`ml/reference_audio/`）はリポジトリにコミットされておらず、`.gitignore` で除外されている。
 
 ---
 
-## 3. 依存パッケージ（`pubspec.yaml`）
+## 3. 依存パッケージ
 
-| パッケージ | 用途 | 指定バージョン | ロック済みバージョン |
-|---|---|---|---|
-| `tflite_flutter` | オンデバイスTFLite推論 | ^0.12.1 | 0.12.1 |
-| `file_picker` | 音声ファイル選択（唯一の音声入力手段） | ^11.0.3 | 11.0.3 |
-| `just_audio` | 音声再生 | ^0.9.36 | 0.9.46 |
-| `provider` | 状態管理 | ^6.1.1 | 6.1.5 |
-| `path_provider` | ファイルパス取得 | ^2.1.1 | 2.1.5 |
-| `http` | クラウドAPI通信 | ^1.1.0 | 1.5.0 |
-| `cupertino_icons` | アイコン | ^1.0.8 | 1.0.8 |
-| `flutter_lints`（dev） | Lint | ^4.0.0 | 4.0.0 |
+### Flutter（`pubspec.yaml`）
 
-`assets:` 宣言:
-```yaml
-assets:
-  - assets/models/
-  - assets/sample_audio/
-```
-⚠️ `assets/sample_audio/` はpubspec.yamlに宣言されていますが、**実ディレクトリが存在しません**（パッケージング上の不整合）。
+| パッケージ | 用途 | 指定バージョン |
+|---|---|---|
+| `file_picker` | 音声ファイル選択（唯一の音声入力手段） | ^11.0.3 |
+| `just_audio` | 音声再生（未使用ウィジェット内でのみ利用、後述） | ^0.9.36 |
+| `provider` | 状態管理 | ^6.1.1 |
+| `path_provider` | ファイルパス取得 | ^2.1.1 |
+| `http` | 推論サーバーへのHTTP通信 | ^1.1.0 |
+| `shared_preferences` | 推論サーバーURLの永続化 | ^2.3.2 |
+| `cupertino_icons` | アイコン | ^1.0.8 |
+| `flutter_lints`（dev） | Lint | ^4.0.0 |
 
-マイク録音用パッケージ（`record` 等）や権限管理パッケージ（`permission_handler`）は**含まれていません**。音声入力はファイルピッカー経由のみです。
+`tflite_flutter` は削除された。`pubspec.yaml` に `assets:` セクションは存在しない（TFLiteモデルアセットの宣言ごと削除されたため、旧仕様にあった `assets/sample_audio/` の不整合も解消済み）。
+
+マイク録音用パッケージ（`record` 等）や権限管理パッケージ（`permission_handler`）は引き続き含まれていない。音声入力はファイルピッカー経由のみ。
+
+### Python（`ml/requirements.txt`）
+
+`torch` / `transformers>=4.35,<4.50` / `librosa` / `soundfile` / `numpy` — これはCLAPベースの見送り済みアプローチ（`embeddings.py`, `zero_shot_eval.py`）の依存であり、**実際に採用されているEssentiaベースの推論経路（`genre_classifier.py`, `server.py`）の依存はここには含まれていない**。Essentia側は `ml/README.md` の手順に従い `essentia-tensorflow`, `fastapi`, `uvicorn[standard]`, `python-multipart` などをWSL2上のvenv (`ml/.venv-wsl/`) に個別インストールする（Windows向けpip配布が無いため）。
 
 ---
 
@@ -73,25 +94,15 @@ assets:
 
 ### 4.1 全体構成
 
-- `main.dart` が `ChangeNotifierProvider<ModelProvider>` でアプリ全体を包み、`HomeScreen` を唯一の画面として表示するシングルスクリーン構成。
-- 分類ロジックは `MusicClassifier` 抽象インターフェース（Strategyパターン）を介して3実装に差し替え可能:
-  - `TensorFlowLiteClassifier`（オンデバイス、モバイル/デスクトップ用）
-  - `WebClassifier`（Web用モック実装）
-  - `CloudAPIClassifier`（クラウドAPI呼び出し）
-- モバイル/Web間の切り替えは、Dartのコンディショナルエクスポート（`dart.library.io` の有無で分岐）により**コンパイル時**に行われる:
-
-```dart
-// lib/services/platform_classifier_factory.dart
-export 'platform_classifier_factory_web.dart'
-  if (dart.library.io) 'platform_classifier_factory_mobile.dart';
-```
-
-- モバイル/デスクトップ → `TensorFlowLiteClassifier()`（`tflite_flutter` を利用）
-- Web → `WebClassifier()`（`tflite_flutter`/`dart:io` を一切使わない純Dartのモック）
+- `main.dart` が `ChangeNotifierProvider<ModelProvider>` でアプリ全体を包み、`HomeScreen` を唯一の画面として表示するシングルスクリーン構成（変更なし）。
+- **分類ロジックは `CloudAPIClassifier`（`lib/services/cloud_api_classifier.dart`）1実装のみ**。旧仕様にあった `MusicClassifier` 抽象インターフェース（Strategyパターン）、`TensorFlowLiteClassifier`、`WebClassifier`、およびモバイル/Web間をコンパイル時に切り替える `platform_classifier_factory*.dart` 群（条件付きエクスポート）は**すべて削除**された。プラットフォーム分岐は存在しない。
+- `CloudAPIClassifier` は `ml/server.py` が公開する `POST /classify`（multipart、フィールド名 `audio`）にファイルをアップロードし、`{"primary_genre": str, "confidences": {label: float, ...}}` 形式のJSONレスポンスを受け取る。
+- 推論サーバーのURLは固定ではなく、ユーザーがアプリ内の設定シート（`ServerSettingsSheet`）から入力し、`shared_preferences` に永続化する（デフォルト値 `http://192.168.1.2:8000`、`lib/providers/model_provider.dart` の `defaultServerUrl`）。
+- モデル切り替えUI（旧仕様の `ModelSelector`、オンデバイス/クラウドの切り替え）は削除された。切り替え可能なのは「どのサーバーに繋ぐか」のみ。
 
 ### 4.2 画面遷移
 
-単一画面（`HomeScreen`）+ ボトムシート（`ModelSelector`、モデル切り替え用）のみ。ルーティングパッケージは未使用。
+単一画面（`HomeScreen`）+ ボトムシート（`ServerSettingsSheet`、推論サーバーURL設定用）のみ。ルーティングパッケージは未使用（変更なし）。
 
 ### 4.3 データフロー
 
@@ -104,12 +115,17 @@ export 'platform_classifier_factory_web.dart'
    ├─ Web: ModelProvider.classifyAudioFromBytes(name, bytes)
    └─ 他: ModelProvider.classifyAudio(path)
         ↓
-   ModelProvider → 選択中の MusicClassifier.classify(...)
+   ModelProvider → CloudAPIClassifier.classify(path) / .classifyBytes(name, bytes)
+        ↓ HTTP POST multipart (audio) → {serverUrl}/classify
+   ml/server.py (FastAPI) → GenreClassifier.classify(tmp_path)
+        ↓ Essentia discogs-effnet embedding → genre_discogs400 分類ヘッド
+        ↓ Electronic---* サブセットに絞り込み、上位5件を返却
+   {"primary_genre": ..., "confidences": {...}} (JSON)
         ↓
    GenreClassification（結果データモデル） → ClassificationResults ウィジェットで表示
 ```
 
-⚠️ `classifyAudioFromBytes` は内部で `classify(fileName)` を呼ぶのみで、**バイト列自体は分類ロジックに渡されていません**（配線が未完成）。
+旧仕様で「未配線」と指摘されていた問題（`classifyAudioFromBytes` がバイト列を分類ロジックに渡さず破棄していた件）は**解消済み**: `CloudAPIClassifier.classifyBytes()` が `http.MultipartFile.fromBytes` でバイト列をそのままサーバーへ送信している（`lib/services/cloud_api_classifier.dart:45-50`）。
 
 ---
 
@@ -124,81 +140,71 @@ export 'platform_classifier_factory_web.dart'
 | `timestamp` | `DateTime` | 推定実施時刻 |
 | `audioFilePath` | `String` | 対象音声ファイルのパス/名前 |
 
-派生プロパティ: `primaryConfidence`（最有力ジャンルの確信度）、`sortedGenres`（確信度降順ソート）。`toJson`/`fromJson` によるシリアライズに対応。
+派生プロパティ: `primaryConfidence`（最有力ジャンルの確信度）、`sortedGenres`（確信度降順ソート）。`toJson`/`fromJson` によるシリアライズに対応。（変更なし）
 
 ---
 
 ## 6. 分類器（Classifier）の詳細
 
-### 6.1 共通インターフェース — `MusicClassifier`（`lib/services/music_classifier.dart`）
+### 6.1 `CloudAPIClassifier`（`lib/services/cloud_api_classifier.dart`、唯一の実装）
 
-```
-classify(audioPath) / getSupportedGenres() / modelName / modelVersion
-/ isOnlineModel / initialize() / dispose()
-```
-例外型: `ClassificationException`。
+- モデル名: "Music Genre Classifier Server" / バージョン "1.0.0"
+- `classify(audioPath)`: ファイルパスからmultipartアップロード
+- `classifyBytes(fileName, bytes)`: バイト列から直接multipartアップロード（Web用）
+- `POST {apiEndpoint}` へリクエストし、`apiKey` が設定されていれば `Authorization: Bearer <apiKey>` ヘッダーを付与（ただし `ModelProvider` からは `apiKey` は渡されておらず、常に未認証でリクエストされる）
+- レスポンスが200以外、または通信自体に失敗した場合は `ClassificationException` を送出
+- `ModelProvider`（`lib/providers/model_provider.dart`）が `apiEndpoint: '$_serverUrl/classify'` で初期化・再生成する。サーバーURLは `ServerSettingsSheet` から変更可能で、変更のたびに `CloudAPIClassifier` が再インスタンス化される。
 
-### 6.2 `TensorFlowLiteClassifier`（モバイル/デスクトップ用）
+### 6.2 `ml/genre_classifier.py`（推論本体、Essentia）
 
-- モデル名: "TensorFlow Lite Electronic Music Classifier" / バージョン "1.0.0" / オフライン動作
-- `initialize()`: `Interpreter.fromAsset('assets/models/music_genre_model.tflite')` でモデル読込。読込失敗時は例外を握りつぶし、モックにフォールバック。
-- 推論時の出力テンソル形状: `[1, 23]`（ジャンル数分）
-- **入力特徴量抽出（`_extractAudioFeatures`）は未実装**: 実際には音声を一切デコードせず、`DateTime.now()` ベースの疑似乱数128次元ベクトルを返すダミー実装です（MFCC・メルスペクトログラム等のDSP処理、サンプルレート・窓長の定義は**コード中に存在しません**）。
-- Web環境では常に `_mockClassification` を使用。
+- Essentia (`essentia-tensorflow`) の事前学習済みモデルを2段構成で利用:
+  - `discogs-effnet`: 1280次元の音楽埋め込みを抽出するTensorFlowベースのfeature extractor
+  - `genre_discogs400`: その埋め込みを入力に、Discogsの実タクソノミー400クラスで学習済みの分類ヘッド
+- `GenreClassifier.classify(path, top_k=5)` が `genre_discogs400` の400クラスのうち `Electronic---*` プレフィックスを持つクラス（25クラス）のみに絞り込み、プレフィックスを除去した上で上位5件を `{"primary_genre": str, "confidences": {label: float, ...}}` 形式で返す（`CloudAPIClassifier` が期待するレスポンス形式と一致）。
+- 追加学習は行っていない（事前学習済みモデルをそのまま利用）。CLAUDE.mdの方針上、独自ラベルでの追加学習を行う場合はこの1280次元embedding上にPyTorchの分類ヘッドを学習させる想定（`ml/README.md` に「次の一手（未実装）」として明記）。
+- Essentia/`essentia-tensorflow` はWindows向けpip配布が無いため、**WSL2 (Ubuntu) 上でのみ動作**する。
 
-### 6.3 `WebClassifier`（Web用モック）
+### 6.3 `ml/server.py`（FastAPIサーバー）
 
-- モデル名: "Web Mock Classifier"、オフライン動作扱い
-- `tflite_flutter` を一切importしない純Dart実装
-- `initialize()` は 500ms 待機するのみ
-- `classify()` は 2秒待機後、ファイル名の部分文字列マッチ（`house`→House、`trance`→Trance、`drum`/`bass`→Drum & Bass、`dubstep`→Dubstep、`ambient`→Ambient、それ以外→Techno）でジャンルを決定し、確信度は疑似乱数で生成。
+- `GenreClassifier` をFastAPIで公開する薄いHTTPラッパー。エンドポイント:
+  - `GET /health` → `{"status": "ok", "model_loaded": bool}`
+  - `POST /classify`（multipart、フィールド名 `audio`）→ `GenreClassifier.classify()` の結果をそのままJSONで返す
+- `API_TOKEN` 環境変数が設定されていればBearerトークン認証を要求し、未設定（デフォルト）なら認証なしで受け付ける。信頼できるLAN内での利用を想定した最小構成。
+- 起動コマンド: `uvicorn server:app --host 0.0.0.0 --port 8000`（WSL2内、`.venv-wsl/bin/uvicorn` 経由）。`0.0.0.0` バインドによりLAN内のスマホ実機から接続可能（ただしWSL2のネットワーキングモードによっては別途ミラーモード設定やポートフォワードが必要。手順は `ml/README.md` に記載）。
 
-### 6.4 `CloudAPIClassifier`（クラウドAPI、未接続）
+### 6.4 `ml/embeddings.py` / `ml/zero_shot_eval.py`（見送り済み: CLAP）
 
-- モデル名: "Cloud API Music Classifier" / バージョン "2.0.0" / オンライン動作
-- `http.MultipartRequest('POST', apiEndpoint)` でファイルをアップロードし、JSONレスポンス（`confidences` マップ + `primary_genre`）を期待する実装自体は存在。
-- ただし `ModelProvider` からは以下のプレースホルダー値でインスタンス化されており、**実際に動作するバックエンドは存在しません**:
-  ```dart
-  CloudAPIClassifier(
-    apiEndpoint: 'https://api.example.com/classify',
-    apiKey: 'your-api-key-here',
-  )
-  ```
-- 対応ジャンルは12種類（下記6.5参照、23種の部分集合）。
+- `laion/larger_clap_music`（PyTorch、HuggingFace `transformers`）を用いたzero-shot分類を試みたが、音声embeddingがジャンル間でコサイン類似度0.96〜0.99に潰れてしまい、近縁なEDMサブジャンルを判別する解像度が不足すると判断され不採用となった（zero-shot精度は約10%、7クラス中ランダムは14%）。
+- コード自体はリポジトリに残っており、`transformers` バージョン差異への対応や `pooler_output` の実装バグ修正（平均プーリングへの切り替え）は反映済み。`prompts.json` はこのアプローチ用のプロンプト定義だが現状未使用。
 
-### 6.5 モデル切り替え（`ModelProvider`）
+### 6.5 `ml/genre_classifier_eval.py`（評価スクリプト）
 
-- `availableModels = ['tensorflow_lite', 'cloud_api']`
-- 表示名（`getModelDisplayName`）:
-  - `tensorflow_lite` → Web上では「Web Mock Classifier」、それ以外は「TensorFlow Lite (Local)」
-  - `cloud_api` → 「Cloud API (Online)」
-- UIの `ModelSelector`（ボトムシート）から切り替え可能。
+- `ml/reference_audio/<フォルダ名>/`（gitignore対象、手元の検証用音源）を読み込み、フォルダ名をDiscogsの実ラベルにマッピングして `GenreClassifier` の精度を測定する。
+- 現時点の手元検証（20曲・7フォルダ、うちDiscogs実ラベルを持つ12曲で採点）: **top-1精度 41.7%（5/12）、top-3精度 83.3%（10/12）**。詳細は `ml/README.md` を参照。
+
+### 6.6 モデル切り替え
+
+旧仕様にあった「オンデバイス/クラウド」のモデル切り替え（`ModelProvider.availableModels`、`ModelSelector` ボトムシート）は**削除**された。現在切り替えられるのは接続先サーバーのURLのみ（`ServerSettingsSheet`）。
 
 ---
 
 ## 7. ジャンル一覧
 
-### 7.1 オンデバイス／Web用（23ジャンル、`TensorFlowLiteClassifier` と `WebClassifier` に重複定義）
+旧仕様にあった、Dartコード内にハードコーディングされた23ジャンル/12ジャンルのリストは**削除**された。ジャンルはすべてサーバー側（`ml/genre_classifier.py`）の `genre_discogs400` モデルが動的に返す値に依存し、Flutter側にはジャンル名の定義・ハードコーディングは一切存在しない。
 
-Techno, House, Trance, Hard Techno, Deep House, Progressive House, Tech House, Minimal Techno, Progressive Trance, Uplifting Trance, Psychedelic Trance, Drum & Bass, Dubstep, Breakbeat, Hardcore, Ambient, Downtempo, Electro, Industrial, Acid House, Acid Techno, Hardstyle, Gabber
-
-### 7.2 クラウドAPI用（12ジャンル、上記の部分集合）
-
-Techno, House, Trance, Drum & Bass, Dubstep, Ambient, Breakbeat, Hardcore, Progressive House, Deep House, Hard Techno, Minimal Techno
-
-> いずれもラベルファイル（labels.txt/json）は存在せず、Dartコード内に文字列リストとして**重複してハードコーディング**されています。
+サーバー側で返され得るジャンルは、Discogsタクソノミーの `Electronic---*` サブセット（25クラス）のうち、推論結果の上位5件（`top_k=5` がデフォルト）。具体的なクラス名一覧は `genre_discogs400-discogs-effnet-1.json`（Essentiaが配布するラベルファイル、リポジトリには含まれない）に依存する。
 
 ---
 
 ## 8. 画面仕様（`HomeScreen`）
 
-1. 起動時（`initState` → `postFrameCallback`）に `ModelProvider.initializeModel()` を実行し「Initializing model...」を表示。
-2. 初期化完了後、現在のモデル名と対応ジャンル数をCardで表示。
+1. 起動時（`initState` → `postFrameCallback`）に `ModelProvider.initializeModel()` を実行し「Initializing model...」を表示。内部では `shared_preferences` から保存済みサーバーURL（無ければデフォルト値）を読み込むのみで、外部通信は行わない。
+2. 初期化完了後、現在の推論サーバーURL（`modelProvider.serverUrl`）をCardで表示（旧仕様の「モデル名・対応ジャンル数」表示は廃止）。
 3. 「Select Audio File」ボタン → `FilePicker`（`FileType.audio`, 単一選択, Webのみ `withData:true`）でファイル選択。
 4. ファイル選択後、ファイル情報Card + 「Classify Genre」ボタンを表示（分類中は無効化）。
 5. エラー発生時は赤色Card + SnackBarで表示（`ModelProvider.error` 経由、`clearError()` で解除可）。
 6. 分類成功時は緑SnackBar + `ClassificationResults` ウィジェットで結果表示。
-7. AppBarの設定アイコン → `ModelSelector` ボトムシートを開き、推論モデル（オンデバイス/クラウド）を切り替え。
+7. AppBarの設定アイコン → `ServerSettingsSheet` ボトムシートを開き、推論サーバーのURLをテキスト入力で変更・保存（`ModelProvider.updateServerUrl()`）。旧仕様にあった「オンデバイス/クラウド」の選択UIは存在しない。
 
 ### 結果表示（`ClassificationResults`）
 
@@ -206,19 +212,19 @@ Techno, House, Trance, Drum & Bass, Dubstep, Ambient, Breakbeat, Hardcore, Progr
 - 「Top Predictions」として上位5ジャンルを `LinearProgressIndicator` 付きで表示
   - 確信度 > 0.7 → 緑、> 0.4 → オレンジ、それ未満 → 赤
 - 解析時刻（HH:mm:ss）をフッター表示
+（変更なし）
 
 ### 未使用ウィジェット
 
-- `AudioPlayerWidget`（`just_audio` を用いた再生UI一式）は実装済みですが、`HomeScreen` からは**どこからも呼び出されていません**（デッドコード）。
+- `AudioPlayerWidget`（`just_audio` を用いた再生UI一式）は実装済みですが、`HomeScreen` からは**どこからも呼び出されていません**（デッドコード、旧仕様から変更なし）。
 
 ---
 
 ## 9. アセット・モデルファイルの状態
 
-- `assets/models/music_genre_model.tflite` は**12バイトのプレースホルダーテキストファイル**（中身は文字列 `"placeholder\n"` のみ）であり、実際に学習済みのTFLiteモデル（FlatBuffer形式）ではありません。
-- そのため `Interpreter.fromAsset()` は実運用上**常に失敗**し、`TensorFlowLiteClassifier` は事実上**常にモック分類（疑似乱数ベース）にフォールバックしている**状態です。
-- `assets/sample_audio/` はpubspec.yamlに宣言のみで実体なし。
-- Git履歴を確認する限り、これまで一度も実モデルファイルや学習パイプラインがコミットされたことはありません。
+- 旧仕様にあった `assets/models/music_genre_model.tflite`（プレースホルダーファイル）は**リポジトリから削除**された。`pubspec.yaml` に `assets:` 宣言自体が存在せず、`assets/sample_audio/` の不整合（宣言のみで実体なし）も解消済み。
+- 推論に使うモデルファイル一式（`discogs-effnet-bs64-1.pb`, `genre_discogs400-discogs-effnet-1.pb` 等）はリポジトリにコミットされておらず、`ml/README.md` の手順に従いEssentiaの配布元から個別ダウンロードして `ml/essentia_models/`（gitignore対象）に配置する運用。
+- 評価用の参照音源 `ml/reference_audio/` も同様にgitignore対象で、リポジトリには含まれない。
 
 ---
 
@@ -226,42 +232,45 @@ Techno, House, Trance, Drum & Bass, Dubstep, Ambient, Breakbeat, Hardcore, Progr
 
 ### Android
 
-- `applicationId` / `namespace`: `com.example.music_genre_classifier`（テンプレートのまま、未変更）
-- 宣言パーミッション: `android.permission.INTERNET` のみ（マイク・ストレージ権限は宣言なし）
-- リリースビルドの署名設定が**デバッグ署名のまま**（コード中にTODOコメントあり、要対応）
-- AGP 8.11.1 / Kotlin 2.2.20 / Java・Kotlin互換性 17
+- `applicationId` / `namespace`: `com.example.music_genre_classifier`（テンプレートのまま、未変更。`build.gradle.kts` にTODOコメントあり）
+- 宣言パーミッション: `android.permission.INTERNET` のみ（マイク・ストレージ権限は宣言なし、変更なし）
+- `AndroidManifest.xml` の `<application>` に `android:usesCleartextTraffic="true"` を追加。推論サーバー（`ml/server.py`）がLAN上で平文HTTP（TLSなし）で動作するための設定。
+- リリースビルドの署名設定は**引き続きデバッグ署名のまま**（`build.gradle.kts` にTODOコメントあり、未対応）
+- AGP 8.11.1 / Kotlin 2.2.20 / Java・Kotlin互換性 17（変更なし）
 
 ### iOS
 
-- `CFBundleDisplayName`: "Music Genre Classifier"（唯一カスタマイズ済みの箇所）
-- マイク使用許諾キー（`NSMicrophoneUsageDescription`）等は**未設定**（録音機能がないため整合的）
+- `CFBundleDisplayName`: "Music Genre Classifier"（変更なし）
+- `Info.plist` に `NSAppTransportSecurity` / `NSAllowsLocalNetworking` (true) を追加。ローカルネットワーク上の平文HTTPサーバーへの接続を許可するための設定（Androidの `usesCleartextTraffic` と同じ目的）。
+- マイク使用許諾キー（`NSMicrophoneUsageDescription`）等は引き続き未設定（録音機能がないため整合的）
 
 ### Web
 
 - `web/index.html` / `manifest.json` のタイトル・説明はFlutterデフォルトのまま未変更
 - PWAテーマカラーはFlutter既定の `#0175C2`
+（変更なし）
 
 ---
 
 ## 11. テスト
 
-- `test/widget_test.dart`: アプリ起動時に "Music Genre Classifier" と "Select Audio File" の文字列が表示されることを確認するスモークテスト1件のみ。
-- `ModelProvider`・各Classifier・`GenreClassification` の単体テスト、統合テスト、ゴールデンテストは存在しません。
+- `test/widget_test.dart`: アプリ起動時に "Music Genre Classifier" と "Select Audio File" の文字列が表示されることを確認するスモークテスト1件のみ（変更なし）。
+- `ModelProvider`・`CloudAPIClassifier`・`GenreClassification` の単体テスト、統合テスト、ゴールデンテストは存在しない。
+- Python側（`ml/`）にも自動テストは存在せず、`genre_classifier_eval.py` による手動の精度検証のみ。
 
 ---
 
 ## 12. 既知の課題・未実装事項（コード調査から判明）
 
-1. **実モデル未投入**: `music_genre_model.tflite` はプレースホルダーで、推論は常にモック（疑似乱数）にフォールバックする。
-2. **特徴量抽出が未実装**: 音声デコード・MFCC/メルスペクトログラム等のDSP処理が存在せず、疑似乱数128次元ベクトルを入力としている。サンプルレートや窓長などの定数も未定義。
-3. **`assets/sample_audio/` の不整合**: pubspec.yamlに宣言されているが実体なし。
-4. **クラウドAPI未接続**: エンドポイント・APIキーがプレースホルダー値のままで、実バックエンドが存在しない。
-5. **ジャンルラベルの重複定義**: 23ジャンル（オンデバイス/Web用）と12ジャンル（クラウド用）がコード内に別々にハードコーディングされ、一元管理されていない。
-6. **`AudioPlayerWidget` が未使用**: 実装済みだが画面から呼び出されていない。
-7. **マイク録音機能なし**: 音声入力はファイルピッカー経由のみ。録音用パッケージ・権限も未実装。
-8. **バイトデータの配線が不完全**: Web向けに渡される音声バイト列が、分類ロジックまで到達せずファイル名のみ利用される。
-9. **未リブランド**: アプリID（`com.example.music_genre_classifier`）、README、Web/iOSタイトル等がFlutterテンプレートの初期値のまま。
-10. **Androidリリース署名が未設定**: デバッグ署名でリリースビルドされる状態（TODOコメントあり）。
+1. **推論サーバーの起動が手動かつ環境依存**: Essentiaが動作するのはWSL2 (Ubuntu) 上のみで、ユーザーはPC側でサーバーを手動起動し、スマホ実機からアクセスできるようWSLのネットワーキングモード設定やポートフォワードを行う必要がある（`ml/README.md` 参照）。
+2. **認証が実質的に無効**: `CloudAPIClassifier` はAPIキー送信に対応しているが、`ModelProvider` からは常に `apiKey` なしでインスタンス化されており、`ml/server.py` 側も `API_TOKEN` 未設定時は認証を行わないため、LAN内であれば誰でも呼び出せる。
+3. **ジャンルラベルがサーバーのモデルに完全依存**: Flutter側にジャンル名の定義がないため、Essentia側のモデルやラベルファイルを変更すると表示内容が追随する一方、独自ジャンル区分（例: Afro Techno）はDiscogsタクソノミーに存在せず表現できない（`ml/README.md` 参照）。
+4. **`AudioPlayerWidget` が未使用**: 実装済みだが画面から呼び出されていない（旧仕様から変更なし）。
+5. **マイク録音機能なし**: 音声入力はファイルピッカー経由のみ。録音用パッケージ・権限も未実装（変更なし）。
+6. **未リブランド**: アプリID（`com.example.music_genre_classifier`）、README、Web/Androidのタイトル等がFlutterテンプレートの初期値のまま（変更なし）。
+7. **Androidリリース署名が未設定**: デバッグ署名でリリースビルドされる状態（TODOコメントあり、変更なし）。
+8. **精度が実用段階に未達**: `genre_classifier_eval.py` による手元検証でtop-1精度41.7%（追加学習なしの事前学習済みモデルをそのまま使用した場合の数値）。README上でも、精度向上には独自ラベルでの追加学習（PyTorch分類ヘッド）が「次の一手（未実装）」として位置付けられている。
+9. **CLAPアプローチのコードが未削除**: 不採用と判断された `embeddings.py` / `zero_shot_eval.py` / `prompts.json` および `requirements.txt` の依存（torch/transformers/librosa等）がリポジトリに残存しており、実際に使われているEssentiaベースの経路とは別系統のまま同居している。
 
 ---
 
@@ -273,8 +282,9 @@ Techno, House, Trance, Drum & Bass, Dubstep, Ambient, Breakbeat, Hardcore, Progr
 | `07ec94a` Add Flutter web configuration | Web向け設定・analysis_options追加 |
 | `3fba0a3` Add remaining Flutter platform files | Android/iOSプラットフォームファイル一式 |
 | `4996cc1` Fix Flutter web file picker error | `home_screen.dart` の `withData: kIsWeb` / バイト列分岐の追加 |
-| `a77c191` Implement TensorFlow Lite for mobile with web fallback | `platform_classifier_factory*.dart` の条件付きエクスポート機構、`TensorFlowLiteClassifier`/`WebClassifier` の分離 |
-| `a725e12` Update pubspec.lock for TensorFlow Lite dependencies | `tflite_flutter` 等のロックファイル更新 |
-| `e9c6ada` Adapt new flutter format（HEAD） | Gradle Kotlin DSL移行・Web bootstrap形式への追従 |
+| `a77c191` Implement TensorFlow Lite for mobile with web fallback | `platform_classifier_factory*.dart` の条件付きエクスポート機構、`TensorFlowLiteClassifier`/`WebClassifier` の分離（後に `4afa4f1` で削除） |
+| `a725e12` Update pubspec.lock for TensorFlow Lite dependencies | `tflite_flutter` 等のロックファイル更新（後に `4afa4f1` で `tflite_flutter` は削除） |
+| `e9c6ada` Adapt new flutter format | Gradle Kotlin DSL移行・Web bootstrap形式への追従 |
+| `4afa4f1` Replace on-device TFLite classifier with server-based ML pipeline（HEAD） | オンデバイスTFLite関連コード（`TensorFlowLiteClassifier`/`WebClassifier`/`MusicClassifier`/`platform_classifier_factory*`/`ModelSelector`/プレースホルダーtfliteアセット）の削除。`ml/` 配下にPyTorch/TensorFlow(Essentia)ベースの学習・推論スクリプト群とFastAPIサーバーを新規追加。`CloudAPIClassifier`・`ModelProvider`・`HomeScreen` をサーバーURL設定方式に全面改修し、`ServerSettingsSheet` を新設。Android/iOSにローカルネットワーク平文HTTP許可設定を追加。 |
 
-現時点まで、実モデルファイルや学習パイプラインを追加するコミットは一度もありません。
+`4afa4f1` により、本ドキュメント（`SPEC.md`）自体も初めてリポジトリに追加された。

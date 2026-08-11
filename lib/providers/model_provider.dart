@@ -1,87 +1,62 @@
 import 'package:flutter/foundation.dart';
-import '../services/music_classifier.dart';
+import 'package:shared_preferences/shared_preferences.dart';
 import '../services/cloud_api_classifier.dart';
-import '../services/platform_classifier_factory.dart';
 import '../models/genre_classification.dart';
 
+const defaultServerUrl = 'http://192.168.1.2:8000';
+const _serverUrlPrefsKey = 'server_url';
+
 class ModelProvider extends ChangeNotifier {
-  MusicClassifier? _currentClassifier;
+  CloudAPIClassifier? _classifier;
   bool _isInitialized = false;
-  String _selectedModelType = 'tensorflow_lite';
+  String _serverUrl = defaultServerUrl;
   GenreClassification? _lastClassification;
   bool _isClassifying = false;
   String? _error;
 
-  MusicClassifier? get currentClassifier => _currentClassifier;
   bool get isInitialized => _isInitialized;
-  String get selectedModelType => _selectedModelType;
+  String get serverUrl => _serverUrl;
+  String get modelName => _classifier?.modelName ?? 'Music Genre Classifier Server';
   GenreClassification? get lastClassification => _lastClassification;
   bool get isClassifying => _isClassifying;
   String? get error => _error;
 
-  List<String> get availableModels => [
-    'tensorflow_lite',
-    'cloud_api',
-  ];
-
-  String getModelDisplayName(String modelType) {
-    switch (modelType) {
-      case 'tensorflow_lite':
-        return kIsWeb ? 'Web Mock Classifier' : 'TensorFlow Lite (Local)';
-      case 'cloud_api':
-        return 'Cloud API (Online)';
-      default:
-        return 'Unknown Model';
-    }
-  }
-
-  Future<void> initializeModel([String? modelType]) async {
+  Future<void> initializeModel() async {
     try {
       _error = null;
-      _isInitialized = false;
       notifyListeners();
 
-      if (modelType != null) {
-        _selectedModelType = modelType;
-      }
+      final prefs = await SharedPreferences.getInstance();
+      _serverUrl = prefs.getString(_serverUrlPrefsKey) ?? defaultServerUrl;
 
-      await _currentClassifier?.dispose();
+      _classifier = CloudAPIClassifier(apiEndpoint: '$_serverUrl/classify');
+      await _classifier!.initialize();
 
-      switch (_selectedModelType) {
-        case 'tensorflow_lite':
-          _currentClassifier = createTensorFlowLiteClassifier();
-          break;
-        case 'cloud_api':
-          _currentClassifier = CloudAPIClassifier(
-            apiEndpoint: 'https://api.example.com/classify',
-            apiKey: 'your-api-key-here',
-          );
-          break;
-        default:
-          throw Exception('Unknown model type: $_selectedModelType');
-      }
-
-      await _currentClassifier!.initialize();
       _isInitialized = true;
       notifyListeners();
     } catch (e) {
-      _error = 'Failed to initialize model: $e';
+      _error = 'Failed to initialize: $e';
       _isInitialized = false;
       notifyListeners();
       rethrow;
     }
   }
 
-  Future<void> switchModel(String modelType) async {
-    if (modelType == _selectedModelType) return;
-    
-    _selectedModelType = modelType;
-    await initializeModel();
+  Future<void> updateServerUrl(String url) async {
+    final normalized = url.trim().replaceAll(RegExp(r'/+$'), '');
+    if (normalized.isEmpty || normalized == _serverUrl) return;
+
+    final prefs = await SharedPreferences.getInstance();
+    await prefs.setString(_serverUrlPrefsKey, normalized);
+
+    _serverUrl = normalized;
+    _classifier = CloudAPIClassifier(apiEndpoint: '$_serverUrl/classify');
+    notifyListeners();
   }
 
   Future<GenreClassification?> classifyAudio(String audioPath) async {
-    if (!_isInitialized || _currentClassifier == null) {
-      throw Exception('Model not initialized');
+    if (!_isInitialized || _classifier == null) {
+      throw Exception('Server not configured');
     }
 
     try {
@@ -89,9 +64,9 @@ class ModelProvider extends ChangeNotifier {
       _error = null;
       notifyListeners();
 
-      final classification = await _currentClassifier!.classify(audioPath);
+      final classification = await _classifier!.classify(audioPath);
       _lastClassification = classification;
-      
+
       return classification;
     } catch (e) {
       _error = 'Classification failed: $e';
@@ -103,8 +78,8 @@ class ModelProvider extends ChangeNotifier {
   }
 
   Future<GenreClassification?> classifyAudioFromBytes(String fileName, Uint8List bytes) async {
-    if (!_isInitialized || _currentClassifier == null) {
-      throw Exception('Model not initialized');
+    if (!_isInitialized || _classifier == null) {
+      throw Exception('Server not configured');
     }
 
     try {
@@ -112,9 +87,9 @@ class ModelProvider extends ChangeNotifier {
       _error = null;
       notifyListeners();
 
-      final classification = await _currentClassifier!.classify(fileName);
+      final classification = await _classifier!.classifyBytes(fileName, bytes);
       _lastClassification = classification;
-      
+
       return classification;
     } catch (e) {
       _error = 'Classification failed: $e';
@@ -123,10 +98,6 @@ class ModelProvider extends ChangeNotifier {
       _isClassifying = false;
       notifyListeners();
     }
-  }
-
-  List<String> getSupportedGenres() {
-    return _currentClassifier?.getSupportedGenres() ?? [];
   }
 
   void clearError() {
@@ -141,7 +112,7 @@ class ModelProvider extends ChangeNotifier {
 
   @override
   void dispose() {
-    _currentClassifier?.dispose();
+    _classifier?.dispose();
     super.dispose();
   }
 }

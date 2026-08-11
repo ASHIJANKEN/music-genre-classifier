@@ -1,79 +1,90 @@
 import 'dart:convert';
+import 'dart:typed_data';
 import 'package:http/http.dart' as http;
 import '../models/genre_classification.dart';
-import 'music_classifier.dart';
 
-class CloudAPIClassifier implements MusicClassifier {
+class ClassificationException implements Exception {
+  final String message;
+  final String? details;
+
+  ClassificationException(this.message, [this.details]);
+
+  @override
+  String toString() {
+    return details != null
+        ? 'ClassificationException: $message\nDetails: $details'
+        : 'ClassificationException: $message';
+  }
+}
+
+/// Talks to the ml/server.py inference server (see ml/README.md).
+class CloudAPIClassifier {
   final String apiEndpoint;
-  final String apiKey;
-  
+  final String? apiKey;
+
   CloudAPIClassifier({
     required this.apiEndpoint,
-    required this.apiKey,
+    this.apiKey,
   });
 
-  @override
-  String get modelName => 'Cloud API Music Classifier';
+  String get modelName => 'Music Genre Classifier Server';
 
-  @override
-  String get modelVersion => '2.0.0';
+  String get modelVersion => '1.0.0';
 
-  @override
-  bool get isOnlineModel => true;
+  Future<void> initialize() async {}
 
-  @override
-  List<String> getSupportedGenres() => [
-    'Techno',
-    'House', 
-    'Trance',
-    'Drum & Bass',
-    'Dubstep',
-    'Ambient',
-    'Breakbeat',
-    'Hardcore',
-    'Progressive House',
-    'Deep House',
-    'Hard Techno',
-    'Minimal Techno',
-  ];
+  Future<void> dispose() async {}
 
-  @override
-  Future<void> initialize() async {
+  Future<GenreClassification> classify(String audioPath) {
+    return _classify(
+      http.MultipartFile.fromPath('audio', audioPath),
+      audioPath,
+    );
   }
 
-  @override
-  Future<void> dispose() async {
+  Future<GenreClassification> classifyBytes(String fileName, Uint8List bytes) {
+    return _classify(
+      Future.value(http.MultipartFile.fromBytes('audio', bytes, filename: fileName)),
+      fileName,
+    );
   }
 
-  @override
-  Future<GenreClassification> classify(String audioPath) async {
+  Future<GenreClassification> _classify(
+    Future<http.MultipartFile> fileFuture,
+    String label,
+  ) async {
     try {
       final request = http.MultipartRequest('POST', Uri.parse(apiEndpoint));
-      request.headers['Authorization'] = 'Bearer $apiKey';
-      request.files.add(await http.MultipartFile.fromPath('audio', audioPath));
-      
+      if (apiKey != null && apiKey!.isNotEmpty) {
+        request.headers['Authorization'] = 'Bearer $apiKey';
+      }
+      request.files.add(await fileFuture);
+
       final response = await request.send();
       final responseBody = await response.stream.bytesToString();
-      
+
       if (response.statusCode != 200) {
         throw ClassificationException(
-          'API request failed with status ${response.statusCode}',
+          'Server returned ${response.statusCode}',
           responseBody,
         );
       }
-      
-      final jsonResponse = json.decode(responseBody);
-      final confidences = Map<String, double>.from(jsonResponse['confidences']);
+
+      final jsonResponse = json.decode(responseBody) as Map<String, dynamic>;
+      final confidences = (jsonResponse['confidences'] as Map<String, dynamic>)
+          .map((key, value) => MapEntry(key, (value as num).toDouble()));
       final primaryGenre = jsonResponse['primary_genre'] as String;
-      
+
       return GenreClassification(
         primaryGenre: primaryGenre,
         genreConfidences: confidences,
         timestamp: DateTime.now(),
-        audioFilePath: audioPath,
+        audioFilePath: label,
       );
+    } on ClassificationException {
+      rethrow;
     } catch (e) {
-      throw ClassificationException('Cloud API classification failed', e.toString());
+      throw ClassificationException('Failed to reach classification server', e.toString());
     }
   }
 }

@@ -32,10 +32,10 @@ dependencies:
     sdk: flutter
 
   just_audio: ^0.9.36
-  file_picker: ^6.1.1
+  file_picker: ^11.0.3
   path_provider: ^2.1.1
   
-  tflite_flutter: ^0.10.4  # Only works on mobile platforms, not web
+  tflite_flutter: ^0.12.1  # Only works on mobile platforms, not web
   
   provider: ^6.1.1
   

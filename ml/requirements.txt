@@ -1,5 +1,1 @@
-torch
-transformers>=4.35,<4.50
-librosa
-soundfile
 numpy

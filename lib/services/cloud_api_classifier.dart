@@ -87,9 +87,14 @@ class CloudAPIClassifier {
       final responseBody = await response.stream.bytesToString();
 
       if (response.statusCode != 200) {
+        final isRedirect = response.statusCode >= 300 && response.statusCode < 400;
         throw ClassificationException(
           'Server returned ${response.statusCode}',
-          responseBody,
+          isRedirect
+              ? 'The server redirected the request (e.g. http -> https), which a file upload '
+                  'cannot follow automatically. Check that the Server URL uses the correct '
+                  'scheme (https:// for Cloud Run).'
+              : responseBody,
         );
       }
 

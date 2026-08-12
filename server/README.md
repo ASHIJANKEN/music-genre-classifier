@@ -1,4 +1,4 @@
-# ML scaffold — EDM subgenre classification
+# server — EDM subgenre classification 推論サーバー
 
 Flutterアプリから切り離された、独立したPythonプロジェクト。目標は
 **Hard Techno / Minimal Techno / Tech House のような近縁なEDMサブジャンルを、
@@ -6,6 +6,29 @@ Flutterアプリから切り離された、独立したPythonプロジェクト�
 判別できるか**を確認すること。
 
 **Essentia (discogs-effnet + genre_discogs400) を使う方針に決定**した。
+
+## ディレクトリ構成
+
+```
+server/
+├── app/                  # 本番デプロイ対象（Dockerビルドコンテキスト）
+│   ├── server.py             # FastAPIサーバー（WSL直接公開、Docker/Cloud Runの起動経路）
+│   ├── server_windows.py     # Windows側の中継サーバー（推奨のLAN公開方法、後述）
+│   ├── watcher.py            # WSL側の常駐推論プロセス（server_windows.pyと対）
+│   ├── genre_classifier.py   # 推論本体（Essentia discogs-effnet + genre_discogs400）
+│   ├── requirements.txt      # 依存関係の単一の真実源（WSL開発・Dockerビルド共通）
+│   ├── Dockerfile / .dockerignore
+│   ├── essentia_models/      # gitignore対象、ビルド/セットアップ時にダウンロード
+│   └── watch/                # gitignore対象、server_windows.py⇔watcher.pyの一時ファイル置き場
+└── eval/                 # 精度評価用（本番イメージには含まれない）
+    ├── genre_classifier_eval.py
+    └── reference_audio/      # gitignore対象、手元の検証用音源
+```
+
+`app/`はEssentia推論・PyTorch追加学習を問わずサーバーとしてデプロイされるコード一式、
+`eval/`は`GenreClassifier`（`app/genre_classifier.py`）を使った精度検証用の開発ツール。
+Dockerビルドコンテキストは`app/`に限定しているため、`eval/`側の参照音源等がイメージに
+含まれることはない。
 
 ## 採用: Essentia discogs-effnet + genre_discogs400（Linux/WSL専用）
 
@@ -25,10 +48,10 @@ PyTorch側で行う。
 
 ```bash
 # Windows側で完結させたい場合は WSL のシェルに入って実行する
-cd /mnt/c/Users/<you>/Desktop/music-genre-classifier/ml
+cd /mnt/c/Users/<you>/Desktop/music-genre-classifier/server/app
 python3 -m venv .venv-wsl
 .venv-wsl/bin/pip install --upgrade pip
-.venv-wsl/bin/pip install essentia-tensorflow numpy fastapi "uvicorn[standard]" python-multipart
+.venv-wsl/bin/pip install -r requirements.txt
 
 mkdir -p essentia_models && cd essentia_models
 curl -sSL -o discogs-effnet-bs64-1.pb \
@@ -44,11 +67,15 @@ curl -sSL -o genre_discogs400-discogs-effnet-1.json \
 `essentia_models/` と `.venv-wsl/` はgitignore対象（モデルは約20MB、著作権のある
 音声ではないためコミットしても実害はないが、再ダウンロードで揃うため含めない）。
 
-### 使い方
+### 使い方（精度評価）
+
+評価スクリプト（`server/eval/genre_classifier_eval.py`）はEssentia推論本体
+（`server/app/genre_classifier.py`）に依存するため、専用venvは作らず`app/`の
+venvを共用する:
 
 ```bash
-cd ml
-TF_CPP_MIN_LOG_LEVEL=3 CUDA_VISIBLE_DEVICES=-1 .venv-wsl/bin/python genre_classifier_eval.py
+cd server
+TF_CPP_MIN_LOG_LEVEL=3 CUDA_VISIBLE_DEVICES=-1 app/.venv-wsl/bin/python eval/genre_classifier_eval.py
 ```
 
 `genre_classifier.py` の `GenreClassifier.classify(path)` が
@@ -102,16 +129,16 @@ WSL側の常駐プロセス（`watcher.py`）に投げる二段構成にして�
 
 ```
 スマホ → server_windows.py（Windows, 0.0.0.0:8000）
-              ↓ ml/watch/incoming/ に音声ファイルを書き込み
+              ↓ app/watch/incoming/ に音声ファイルを書き込み
          watcher.py（WSL, ポーリング）が検知して分類
-              ↓ ml/watch/outgoing/<id>.json に結果を書き込み
+              ↓ app/watch/outgoing/<id>.json に結果を書き込み
          server_windows.py が結果ファイルをポーリングして読み取りレスポンス
 ```
 
-`ml/watch/`はやり取り用の一時ディレクトリ（gitignore対象）で、`incoming/`に
+`app/watch/`はやり取り用の一時ディレクトリ（gitignore対象）で、`incoming/`に
 書き込まれるファイルは一時ファイル名(`*.tmp`)へ書いてからリネームすることで
 watcher側が書きかけの状態を拾わないようにしている。`watcher.py`は起動後
-`ml/watch/heartbeat`を定期更新しており、`server_windows.py`の`/health`は
+`app/watch/heartbeat`を定期更新しており、`server_windows.py`の`/health`は
 これが5秒以内に更新されているかで`model_loaded`（＝watcherが生きているか）を
 返す。
 
@@ -128,7 +155,7 @@ Windows Defender ファイアウォールの標準的な「アプリの機能を
 セットアップ（`.venv`は既存のWindows側venvを流用）:
 
 ```powershell
-cd ml
+cd server/app
 .venv\Scripts\pip install fastapi "uvicorn[standard]" python-multipart
 ```
 
@@ -137,13 +164,13 @@ cd ml
 
 WSL側（推論本体、Essentiaが動く）:
 ```bash
-cd ml
+cd server/app
 TF_CPP_MIN_LOG_LEVEL=3 CUDA_VISIBLE_DEVICES=-1 .venv-wsl/bin/python watcher.py
 ```
 
 Windows側（LAN公開する中継サーバー、別ターミナルで）:
 ```powershell
-cd ml
+cd server/app
 .venv\Scripts\uvicorn server_windows:app --host 0.0.0.0 --port 8000
 ```
 
@@ -152,10 +179,11 @@ watcherまで生きている）。PCのLAN IPは `ipconfig`（Wi-Fi/Ethernetア�
 アドレス）で確認し、Flutterアプリ側は起動時の設定画面（歯車アイコン）に
 `http://<PCのIP>:8000/classify` の形で入力する。
 
-認証は未設定（`API_TOKEN` 環境変数が空ならAuthorizationヘッダーを検証しない）。
-信頼できるLAN内での利用を想定した最小構成で、レンタルサーバー等に置く場合は
-`API_TOKEN` を設定し、Flutterアプリ側にもAPIキー入力を追加する想定
-（`server_windows.py`側で検証するので`watcher.py`側には不要）。
+認証はデフォルト未設定（`API_TOKEN` 環境変数が空ならAuthorizationヘッダーを
+検証しない）。信頼できるLAN内での利用ならこのままでよいが、Cloud Run等
+外部公開する場合は`API_TOKEN`を設定し、Flutterアプリ側の設定シート
+（`ServerSettingsSheet`）にもAPIキーを入力する（`server_windows.py`側で
+検証するので`watcher.py`側には不要）。
 
 ### 代替: WSL側で直接公開する `server.py`
 
@@ -164,9 +192,9 @@ Windows側のネットワークプロファイルがPrivateであることの両
 環境なら、`server.py`をWSL上で直接LAN公開する一段構成でも動く。
 
 ```bash
-cd ml
+cd server/app
 TF_CPP_MIN_LOG_LEVEL=3 CUDA_VISIBLE_DEVICES=-1 \
-  .venv-wsl/bin/uvicorn server:app --host 0.0.0.0 --port 8000
+  .venv-wsl/bin/uvicorn server:app --host 0.0.0.0 --port 8000 --reload
 ```
 
 ミラーモードが使えない場合のポートフォワードによるフォールバック:
@@ -175,3 +203,67 @@ $wslIp = (wsl hostname -I).Trim().Split()[0]
 netsh interface portproxy add v4tov4 listenaddress=0.0.0.0 listenport=8000 connectaddress=$wslIp connectport=8000
 ```
 WSLのIPは再起動のたびに変わるので、その都度張り直しが必要。
+
+## Cloud Runへのデプロイ
+
+`server.py`はローカルWSL開発とDockerコンテナの両方から同一コードで起動できる
+（`uvicorn server:app ...`はWSL開発用、`python server.py`はコンテナ用で
+`PORT`環境変数を読む。詳細は`server.py`冒頭のdocstring参照）。この共通設計により
+`app/`配下（`Dockerfile`のビルドコンテキスト）をそのままCloud Runにデプロイできる。
+
+### 前提
+
+- [gcloud CLI](https://cloud.google.com/sdk/docs/install)（WSL上にインストール、後述）
+- Docker（WSL上のDocker Engineで動作確認済み。`docker --version`で確認）
+- 課金が有効なGCPプロジェクト
+
+WSLへのgcloud CLIインストール:
+```bash
+curl https://sdk.cloud.google.com | bash
+exec -l $SHELL
+gcloud init   # ブラウザでのGoogleアカウント認証が必要
+gcloud config set project <プロジェクトID>
+```
+
+### ローカルDockerビルド＆スモークテスト
+
+`gcloud run deploy`の前に、必ずローカルでビルド・動作確認する:
+
+```bash
+cd server/app
+docker build -t genre-classifier .
+docker run --rm -p 8080:8080 -e API_TOKEN=test-token genre-classifier
+```
+
+別ターミナルで:
+```bash
+curl http://localhost:8080/health
+curl -H "Authorization: Bearer test-token" \
+  -F "audio=@../eval/reference_audio/techno/<ファイル名>.mp3" \
+  http://localhost:8080/classify
+```
+
+### デプロイ
+
+```bash
+cd server/app
+gcloud run deploy genre-classifier \
+  --source . \
+  --region asia-northeast1 \
+  --memory 2Gi --cpu 2 \
+  --min-instances 0 \
+  --timeout 60 \
+  --allow-unauthenticated \
+  --set-env-vars API_TOKEN=<ランダムな長いトークン>
+```
+
+- `--min-instances 0`: 無料枠維持のためスケールtoゼロ（アイドル時課金なし。初回
+  リクエストはコールドスタートでモデルロード分遅くなる）。
+- `--allow-unauthenticated`: アクセス制御はIAMではなくアプリ層の`API_TOKEN`
+  （Bearer）で行うため。
+- `--memory` / `--cpu`はTensorFlow推論を見込んだ初期値。デプロイ後にCloud Run
+  のメトリクスを見て調整する。
+
+デプロイ完了後に表示されるHTTPS URL（`https://<service>-<hash>-<region>.a.run.app`）
+と、上で設定した`API_TOKEN`を、Flutterアプリの設定シート（歯車アイコン）の
+「Server URL」「API Key」にそれぞれ入力する。

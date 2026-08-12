@@ -5,7 +5,9 @@ import 'package:http/http.dart' as http;
 import '../models/genre_classification.dart';
 
 const _healthCheckTimeout = Duration(seconds: 5);
-const _classifyTimeout = Duration(seconds: 30);
+// 60s to accommodate Cloud Run cold starts (model load only happens once per
+// idle-then-request cycle, since min-instances=0 scales to zero when idle).
+const _classifyTimeout = Duration(seconds: 60);
 
 class ClassificationException implements Exception {
   final String message;
@@ -21,7 +23,7 @@ class ClassificationException implements Exception {
   }
 }
 
-/// Talks to the ml/server.py inference server (see ml/README.md).
+/// Talks to the server/app/server.py inference server (see server/README.md).
 class CloudAPIClassifier {
   final String apiEndpoint;
   final String? apiKey;
@@ -107,7 +109,7 @@ class CloudAPIClassifier {
     } on TimeoutException {
       throw ClassificationException(
         'Server did not respond within ${_classifyTimeout.inSeconds}s',
-        'Check that server.py is running and reachable at $_baseUrl (see ml/README.md for WSL networking setup).',
+        'Check that server.py is running and reachable at $_baseUrl (see server/README.md for WSL networking setup).',
       );
     } catch (e) {
       throw ClassificationException('Failed to reach classification server', e.toString());

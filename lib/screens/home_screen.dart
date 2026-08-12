@@ -1,10 +1,17 @@
+import 'dart:async';
+
 import 'package:flutter/material.dart';
 import 'package:flutter/foundation.dart';
 import 'package:provider/provider.dart';
 import 'package:file_picker/file_picker.dart';
+import 'package:path_provider/path_provider.dart';
+import 'package:record/record.dart';
 import '../providers/model_provider.dart';
 import '../widgets/classification_results.dart';
+import '../widgets/connection_status_indicator.dart';
 import '../widgets/server_settings_sheet.dart';
+
+const _recordingDuration = Duration(seconds: 10);
 
 class HomeScreen extends StatefulWidget {
   const HomeScreen({super.key});
@@ -18,12 +25,24 @@ class _HomeScreenState extends State<HomeScreen> {
   String? _selectedFileName;
   Uint8List? _selectedFileBytes;
 
+  final _recorder = AudioRecorder();
+  bool _isRecording = false;
+  int _recordingSecondsRemaining = _recordingDuration.inSeconds;
+  Timer? _recordingCountdownTimer;
+
   @override
   void initState() {
     super.initState();
     WidgetsBinding.instance.addPostFrameCallback((_) {
       _initializeModel();
     });
+  }
+
+  @override
+  void dispose() {
+    _recordingCountdownTimer?.cancel();
+    _recorder.dispose();
+    super.dispose();
   }
 
   Future<void> _initializeModel() async {
@@ -40,6 +59,75 @@ class _HomeScreenState extends State<HomeScreen> {
         );
       }
     }
+  }
+
+  Future<void> _startRecording() async {
+    try {
+      final hasPermission = await _recorder.hasPermission();
+      if (!hasPermission) {
+        if (mounted) {
+          ScaffoldMessenger.of(context).showSnackBar(
+            const SnackBar(
+              content: Text('Microphone permission is required to record audio.'),
+              backgroundColor: Colors.red,
+            ),
+          );
+        }
+        return;
+      }
+
+      final tempDir = await getTemporaryDirectory();
+      final fileName = 'recording_${DateTime.now().millisecondsSinceEpoch}.m4a';
+      final path = '${tempDir.path}/$fileName';
+
+      await _recorder.start(const RecordConfig(encoder: AudioEncoder.aacLc), path: path);
+
+      if (!mounted) return;
+      context.read<ModelProvider>().clearLastClassification();
+      setState(() {
+        _isRecording = true;
+        _recordingSecondsRemaining = _recordingDuration.inSeconds;
+      });
+
+      _recordingCountdownTimer = Timer.periodic(const Duration(seconds: 1), (timer) {
+        setState(() {
+          _recordingSecondsRemaining--;
+        });
+        if (_recordingSecondsRemaining <= 0) {
+          timer.cancel();
+          _stopRecordingAndClassify();
+        }
+      });
+    } catch (e) {
+      if (mounted) {
+        ScaffoldMessenger.of(context).showSnackBar(
+          SnackBar(
+            content: Text('Failed to start recording: $e'),
+            backgroundColor: Colors.red,
+          ),
+        );
+      }
+    }
+  }
+
+  Future<void> _stopRecordingAndClassify() async {
+    _recordingCountdownTimer?.cancel();
+    final path = await _recorder.stop();
+
+    if (!mounted) return;
+    setState(() {
+      _isRecording = false;
+    });
+
+    if (path == null) return;
+
+    setState(() {
+      _selectedAudioPath = path;
+      _selectedFileName = path.split(RegExp(r'[\\/]')).last;
+      _selectedFileBytes = null;
+    });
+
+    await _classifyAudio();
   }
 
   Future<void> _pickAudioFile() async {
@@ -156,9 +244,24 @@ class _HomeScreenState extends State<HomeScreen> {
                     child: Column(
                       crossAxisAlignment: CrossAxisAlignment.start,
                       children: [
-                        Text(
-                          'Inference Server',
-                          style: Theme.of(context).textTheme.titleMedium,
+                        Row(
+                          mainAxisAlignment: MainAxisAlignment.spaceBetween,
+                          children: [
+                            Text(
+                              'Inference Server',
+                              style: Theme.of(context).textTheme.titleMedium,
+                            ),
+                            InkWell(
+                              onTap: modelProvider.connectionStatus == ConnectionStatus.checking
+                                  ? null
+                                  : () => modelProvider.checkConnection(),
+                              borderRadius: BorderRadius.circular(4),
+                              child: const Padding(
+                                padding: EdgeInsets.symmetric(horizontal: 4, vertical: 2),
+                                child: ConnectionStatusIndicator(),
+                              ),
+                            ),
+                          ],
                         ),
                         const SizedBox(height: 8),
                         Text(
@@ -170,7 +273,27 @@ class _HomeScreenState extends State<HomeScreen> {
                   ),
                 ),
                 const SizedBox(height: 16),
-                
+
+                if (!kIsWeb) ...[
+                  ElevatedButton.icon(
+                    onPressed: modelProvider.isClassifying
+                        ? null
+                        : (_isRecording ? _stopRecordingAndClassify : _startRecording),
+                    icon: _isRecording
+                        ? const Icon(Icons.fiber_manual_record, color: Colors.red)
+                        : const Icon(Icons.mic),
+                    label: Text(
+                      _isRecording
+                          ? 'Listening... ${_recordingSecondsRemaining}s (tap to stop)'
+                          : 'Record & Classify Genre',
+                    ),
+                    style: ElevatedButton.styleFrom(
+                      padding: const EdgeInsets.all(16),
+                    ),
+                  ),
+                  const SizedBox(height: 16),
+                ],
+
                 ElevatedButton.icon(
                   onPressed: _pickAudioFile,
                   icon: const Icon(Icons.audio_file),
@@ -179,7 +302,7 @@ class _HomeScreenState extends State<HomeScreen> {
                     padding: const EdgeInsets.all(16),
                   ),
                 ),
-                
+
                 if (_selectedAudioPath != null) ...[
                   const SizedBox(height: 16),
                   Card(

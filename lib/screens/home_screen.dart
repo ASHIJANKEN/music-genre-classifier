@@ -4,6 +4,7 @@ import 'package:provider/provider.dart';
 import 'package:file_picker/file_picker.dart';
 import '../providers/model_provider.dart';
 import '../widgets/classification_results.dart';
+import '../widgets/connection_status_indicator.dart';
 import '../widgets/server_settings_sheet.dart';
 
 class HomeScreen extends StatefulWidget {
@@ -156,9 +157,24 @@ class _HomeScreenState extends State<HomeScreen> {
                     child: Column(
                       crossAxisAlignment: CrossAxisAlignment.start,
                       children: [
-                        Text(
-                          'Inference Server',
-                          style: Theme.of(context).textTheme.titleMedium,
+                        Row(
+                          mainAxisAlignment: MainAxisAlignment.spaceBetween,
+                          children: [
+                            Text(
+                              'Inference Server',
+                              style: Theme.of(context).textTheme.titleMedium,
+                            ),
+                            InkWell(
+                              onTap: modelProvider.connectionStatus == ConnectionStatus.checking
+                                  ? null
+                                  : () => modelProvider.checkConnection(),
+                              borderRadius: BorderRadius.circular(4),
+                              child: const Padding(
+                                padding: EdgeInsets.symmetric(horizontal: 4, vertical: 2),
+                                child: ConnectionStatusIndicator(),
+                              ),
+                            ),
+                          ],
                         ),
                         const SizedBox(height: 8),
                         Text(

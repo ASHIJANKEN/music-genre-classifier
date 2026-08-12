@@ -85,10 +85,84 @@ TF_CPP_MIN_LOG_LEVEL=3 CUDA_VISIBLE_DEVICES=-1 .venv-wsl/bin/python genre_classi
 
 ## サーバーとして起動する（Flutterアプリから利用）
 
-`server.py` が `GenreClassifier` をFastAPIでHTTP公開する。Flutter側の
-`CloudAPIClassifier`（`lib/services/cloud_api_classifier.dart`）がそのまま
-叩ける `POST /classify`（multipart、フィールド名 `audio`）を持ち、レスポンスは
-`{"primary_genre": str, "confidences": {label: float, ...}}`。
+Flutter側の `CloudAPIClassifier`（`lib/services/cloud_api_classifier.dart`）が
+叩く `POST /classify`（multipart、フィールド名 `audio`）と `GET /health` を
+公開する。レスポンスは `{"primary_genre": str, "confidences": {label: float, ...}}`。
+
+### 採用: Windows側で中継サーバー + WSL側でwatcher（推奨）
+
+`server.py`（WSL上で直接LAN公開）は、WSL2のNAT/ミラーネットワーキングの設定に
+加えて、Windowsのネットワークプロファイル（Public/Private）がPublicだと
+Windows Defender ファイアウォールが受信接続を素通しでブロックしてしまい、
+`localhost`では繋がるのにLAN内の他端末からは繋がらない、という詰まりやすい
+落とし穴があった。
+
+これを避けるため、LANからの接続を受けるHTTPサーバー自体はWSLではなく
+**Windows上でネイティブに**動かし（`server_windows.py`）、Essentia本体の推論だけ
+WSL側の常駐プロセス（`watcher.py`）に投げる二段構成にしている。
+
+```
+スマホ → server_windows.py（Windows, 0.0.0.0:8000）
+              ↓ ml/watch/incoming/ に音声ファイルを書き込み
+         watcher.py（WSL, ポーリング）が検知して分類
+              ↓ ml/watch/outgoing/<id>.json に結果を書き込み
+         server_windows.py が結果ファイルをポーリングして読み取りレスポンス
+```
+
+`ml/watch/`はやり取り用の一時ディレクトリ（gitignore対象）で、`incoming/`に
+書き込まれるファイルは一時ファイル名(`*.tmp`)へ書いてからリネームすることで
+watcher側が書きかけの状態を拾わないようにしている。`watcher.py`は起動後
+`ml/watch/heartbeat`を定期更新しており、`server_windows.py`の`/health`は
+これが5秒以内に更新されているかで`model_loaded`（＝watcherが生きているか）を
+返す。
+
+Windowsネイティブなプロセスがポートをbindするため、初回起動時に
+Windows Defender ファイアウォールの標準的な「アプリの機能をブロックしました」
+確認ダイアログが出る。ここで「プライベートネットワーク」（必要なら
+「パブリックネットワーク」も）にチェックを入れて許可すれば、WSL2の
+ミラーネットワーキングやポートフォワード設定なしにLAN内のスマホから
+届くようになる。ダイアログが出ない/誤って拒否した場合は、PowerShell（管理者）で
+`New-NetFirewallRule -DisplayName "Music Genre Classifier" -Direction Inbound -Protocol TCP -LocalPort 8000 -Action Allow`
+を実行するか、`Get-NetConnectionProfile`で対象アダプタがPublicになっていないか
+確認する（自宅ルーター配下なら`Set-NetConnectionProfile -InterfaceAlias "<アダプタ名>" -NetworkCategory Private`）。
+
+セットアップ（`.venv`はCLAP実験でも使っている既存のWindows側venvを流用）:
+
+```powershell
+cd ml
+.venv\Scripts\pip install fastapi "uvicorn[standard]" python-multipart
+```
+
+起動は2プロセス必要（順不同でも動くが、`watcher.py`が先に上がっていないと
+分類リクエストは`/health`チェックで即503を返す）。
+
+WSL側（推論本体、Essentiaが動く）:
+```bash
+cd ml
+TF_CPP_MIN_LOG_LEVEL=3 CUDA_VISIBLE_DEVICES=-1 .venv-wsl/bin/python watcher.py
+```
+
+Windows側（LAN公開する中継サーバー、別ターミナルで）:
+```powershell
+cd ml
+.venv\Scripts\uvicorn server_windows:app --host 0.0.0.0 --port 8000
+```
+
+起動確認は `curl http://localhost:8000/health`（`model_loaded: true`なら
+watcherまで生きている）。PCのLAN IPは `ipconfig`（Wi-Fi/EthernetアダプタのIPv4
+アドレス）で確認し、Flutterアプリ側は起動時の設定画面（歯車アイコン）に
+`http://<PCのIP>:8000/classify` の形で入力する。
+
+認証は未設定（`API_TOKEN` 環境変数が空ならAuthorizationヘッダーを検証しない）。
+信頼できるLAN内での利用を想定した最小構成で、レンタルサーバー等に置く場合は
+`API_TOKEN` を設定し、Flutterアプリ側にもAPIキー入力を追加する想定
+（`server_windows.py`側で検証するので`watcher.py`側には不要）。
+
+### 代替: WSL側で直接公開する `server.py`
+
+WSL2のミラーネットワーキング（`.wslconfig`の`networkingMode=mirrored`）と
+Windows側のネットワークプロファイルがPrivateであることの両方が揃っている
+環境なら、`server.py`をWSL上で直接LAN公開する一段構成でも動く。
 
 ```bash
 cd ml
@@ -96,36 +170,12 @@ TF_CPP_MIN_LOG_LEVEL=3 CUDA_VISIBLE_DEVICES=-1 \
   .venv-wsl/bin/uvicorn server:app --host 0.0.0.0 --port 8000
 ```
 
-`--host 0.0.0.0` でLAN内の他端末（スマホ実機）から接続できるようにする。
-起動確認は `curl http://localhost:8000/health`。
-
-### スマホ実機からWSL上のサーバーに繋ぐ
-
-WSL2はデフォルトでは仮想NAT内にいるため、`0.0.0.0` にbindしても
-**PCと同じWi-Fiのスマホからは直接届かない場合がある**。以下のどちらかが必要。
-
-1. **ミラー networking モード（推奨、Windows 11 22H2以降）**
-   `%UserProfile%\.wslconfig` に以下を追記して `wsl --shutdown` 後に再起動:
-   ```ini
-   [wsl2]
-   networkingMode=mirrored
-   ```
-   これでWSL上のサーバーがWindows PCのLAN IPでそのまま外部から見える。
-2. **ポートフォワード（ミラーモードが使えない場合のフォールバック）**
-   PowerShell（管理者）で、WindowsのLAN IP:8000宛の通信をWSLのIPに転送する:
-   ```powershell
-   $wslIp = (wsl hostname -I).Trim().Split()[0]
-   netsh interface portproxy add v4tov4 listenaddress=0.0.0.0 listenport=8000 connectaddress=$wslIp connectport=8000
-   ```
-   WSLのIPは再起動のたびに変わるので、その都度張り直しが必要。
-
-PCのLAN IPは `ipconfig`（Windows側、Wi-FiアダプタのIPv4アドレス）で確認する。
-Flutterアプリ側は起動時の設定画面（歯車アイコン）にこのIPを
-`http://<PCのIP>:8000/classify` の形で入力する。
-
-認証は未設定（`API_TOKEN` 環境変数が空ならAuthorizationヘッダーを検証しない）。
-信頼できるLAN内での利用を想定した最小構成で、レンタルサーバー等に置く場合は
-`API_TOKEN` を設定し、Flutterアプリ側にもAPIキー入力を追加する想定。
+ミラーモードが使えない場合のポートフォワードによるフォールバック:
+```powershell
+$wslIp = (wsl hostname -I).Trim().Split()[0]
+netsh interface portproxy add v4tov4 listenaddress=0.0.0.0 listenport=8000 connectaddress=$wslIp connectport=8000
+```
+WSLのIPは再起動のたびに変わるので、その都度張り直しが必要。
 
 ## 見送り: CLAP (`laion/larger_clap_music`)
 

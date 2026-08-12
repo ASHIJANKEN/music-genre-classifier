@@ -42,11 +42,12 @@ app.*.map.json
 /android/app/profile
 /android/app/release
 
-# ML scaffold (ml/)
-ml/.venv/
-ml/.venv-wsl/
-ml/reference_audio/
-ml/essentia_models/
-ml/__pycache__/
-ml/watch/
+# ML server (server/)
+server/app/.venv/
+server/app/.venv-wsl/
+server/app/essentia_models/
+server/app/watch/
+server/app/__pycache__/
+server/eval/reference_audio/
+server/eval/__pycache__/
 

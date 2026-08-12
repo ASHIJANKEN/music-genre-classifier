@@ -1,11 +1,18 @@
 """HTTP server exposing GenreClassifier to the Flutter app's CloudAPIClassifier.
 
-Must run inside WSL (Essentia has no Windows build, see README.md). Binds to
-0.0.0.0 so a phone on the same LAN can reach it at http://<PCのIP>:8000.
+Must run inside WSL or Linux (Essentia has no Windows build, see README.md).
+Binds to 0.0.0.0 so a phone on the same LAN can reach it at
+http://<PCのIP>:8000, or so a container runtime (e.g. Cloud Run) can route
+to it.
 
-Usage (inside WSL):
+Usage (inside WSL, local dev):
     TF_CPP_MIN_LOG_LEVEL=3 CUDA_VISIBLE_DEVICES=-1 \
-        .venv-wsl/bin/uvicorn server:app --host 0.0.0.0 --port 8000
+        .venv-wsl/bin/uvicorn server:app --host 0.0.0.0 --port 8000 --reload
+
+Usage (container, e.g. Cloud Run — see Dockerfile's CMD):
+    python server.py
+This reads PORT from the environment (Cloud Run injects it; defaults to
+8000 to match the local dev command above).
 """
 
 from __future__ import annotations
@@ -73,3 +80,9 @@ async def classify(
         raise HTTPException(status_code=500, detail=str(exc)) from exc
     finally:
         os.unlink(tmp_path)
+
+
+if __name__ == "__main__":
+    import uvicorn
+
+    uvicorn.run(app, host="0.0.0.0", port=int(os.environ.get("PORT", 8000)))

@@ -11,16 +11,20 @@ class ServerSettingsSheet extends StatefulWidget {
 
 class _ServerSettingsSheetState extends State<ServerSettingsSheet> {
   late final TextEditingController _controller;
+  late final TextEditingController _apiKeyController;
+  bool _showApiKey = false;
 
   @override
   void initState() {
     super.initState();
     _controller = TextEditingController(text: context.read<ModelProvider>().serverUrl);
+    _apiKeyController = TextEditingController(text: context.read<ModelProvider>().apiKey);
   }
 
   @override
   void dispose() {
     _controller.dispose();
+    _apiKeyController.dispose();
     super.dispose();
   }
 
@@ -30,6 +34,7 @@ class _ServerSettingsSheetState extends State<ServerSettingsSheet> {
 
     try {
       await modelProvider.updateServerUrl(url);
+      await modelProvider.updateApiKey(_apiKeyController.text);
       if (mounted) {
         Navigator.of(context).pop();
         ScaffoldMessenger.of(context).showSnackBar(
@@ -73,7 +78,8 @@ class _ServerSettingsSheetState extends State<ServerSettingsSheet> {
           ),
           const SizedBox(height: 8),
           Text(
-            'PC上で起動しているml/server.pyのアドレスを指定してください（例: http://192.168.1.2:8000）',
+            'LAN上のPCで起動しているserver/app/server.pyの場合は http://192.168.1.2:8000 のように、'
+            'Cloud Runにデプロイした場合は https://<service>-<hash>-<region>.a.run.app のように指定してください。',
             style: Theme.of(context).textTheme.bodySmall,
           ),
           const SizedBox(height: 16),
@@ -82,10 +88,30 @@ class _ServerSettingsSheetState extends State<ServerSettingsSheet> {
             keyboardType: TextInputType.url,
             decoration: const InputDecoration(
               labelText: 'Server URL',
-              hintText: 'http://192.168.1.2:8000',
+              hintText: 'https://xxxx-xxxx.a.run.app',
               border: OutlineInputBorder(),
             ),
             onSubmitted: (_) => _save(),
+          ),
+          const SizedBox(height: 16),
+          TextField(
+            controller: _apiKeyController,
+            obscureText: !_showApiKey,
+            decoration: const InputDecoration(
+              labelText: 'API Key (optional)',
+              helperText: 'サーバー側でAPI_TOKENを設定している場合のみ入力してください',
+              border: OutlineInputBorder(),
+            ),
+            onSubmitted: (_) => _save(),
+          ),
+          Row(
+            children: [
+              Checkbox(
+                value: _showApiKey,
+                onChanged: (checked) => setState(() => _showApiKey = checked ?? false),
+              ),
+              const Text('API Keyを表示する'),
+            ],
           ),
           const SizedBox(height: 16),
           Row(

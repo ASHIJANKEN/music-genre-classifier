@@ -1,0 +1,5 @@
+essentia-tensorflow==2.1b6.dev1438
+fastapi==0.141.1
+numpy==2.5.2
+python-multipart==0.0.32
+uvicorn[standard]==0.52.1

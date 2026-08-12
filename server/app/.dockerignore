@@ -1,0 +1,7 @@
+.venv/
+.venv-wsl/
+watch/
+essentia_models/
+__pycache__/
+*.pyc
+.git/

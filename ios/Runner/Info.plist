@@ -45,7 +45,7 @@
 	<true/>
 	<key>UIApplicationSupportsIndirectInputEvents</key>
 	<true/>
-	<!-- Inference server (ml/server.py) is plain HTTP on the LAN, no TLS -->
+	<!-- Inference server (server/app/server.py) is plain HTTP on the LAN, no TLS -->
 	<key>NSAppTransportSecurity</key>
 	<dict>
 		<key>NSAllowsLocalNetworking</key>

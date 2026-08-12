@@ -27,8 +27,13 @@ RUN mkdir -p essentia_models && \
     curl -sSL -o essentia_models/genre_discogs400-discogs-effnet-1.json \
         https://essentia.upf.edu/models/classification-heads/genre_discogs400/genre_discogs400-discogs-effnet-1.json
 
-COPY genre_classifier.py server.py .
+COPY genre_classifier.py server.py ./
 
+# CUDA_VISIBLE_DEVICES=-1 is kept even for Cloud Run: the deploy config
+# attaches no GPU (GPU is an opt-in paid feature there, outside the free
+# tier), and essentia-tensorflow's bundled libtensorflow is CPU-only anyway
+# (no libcuda/libcudnn in its linked deps), so this just suppresses
+# TensorFlow's GPU-search logging with no functional effect either way.
 ENV TF_CPP_MIN_LOG_LEVEL=3 \
     CUDA_VISIBLE_DEVICES=-1 \
     PORT=8080

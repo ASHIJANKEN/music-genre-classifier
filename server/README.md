@@ -217,6 +217,12 @@ WSLのIPは再起動のたびに変わるので、その都度張り直しが必
 - Docker（WSL上のDocker Engineで動作確認済み。`docker --version`で確認）
 - 課金が有効なGCPプロジェクト
 
+`gcloud run deploy --source .`はソースをCloud Buildへアップロードする際に
+`.dockerignore`ではなく`.gcloudignore`を見る（`.dockerignore`はCloud Build内で
+`docker build`が走る段階でのみ有効）。`app/.gcloudignore`が無いと`.venv/`や
+`.venv-wsl/`が丸ごとアップロードされてしまうため、`app/.gcloudignore`を用意
+してある。
+
 WSLへのgcloud CLIインストール:
 ```bash
 curl https://sdk.cloud.google.com | bash

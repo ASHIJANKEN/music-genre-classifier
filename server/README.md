@@ -258,6 +258,7 @@ gcloud run deploy genre-classifier \
   --region asia-northeast1 \
   --memory 2Gi --cpu 2 \
   --min-instances 0 \
+  --max-instances 1 \
   --timeout 60 \
   --allow-unauthenticated \
   --set-env-vars API_TOKEN=<ランダムな長いトークン>
@@ -265,6 +266,11 @@ gcloud run deploy genre-classifier \
 
 - `--min-instances 0`: 無料枠維持のためスケールtoゼロ（アイドル時課金なし。初回
   リクエストはコールドスタートでモデルロード分遅くなる）。
+- `--max-instances 1`: `/classify`は同期・CPUバウンドな処理をイベントループ上で
+  直接実行しているため、1インスタンスでも実質1リクエストずつしか処理できず、
+  複数インスタンスにしても個人利用ではスループット上のメリットがない。むしろ
+  デフォルト値（100）のままだとURLが第三者に叩かれた際の被害上限が青天井に
+  なるため、明示的に1へ絞ってコスト面の安全装置にしている。
 - `--allow-unauthenticated`: アクセス制御はIAMではなくアプリ層の`API_TOKEN`
   （Bearer）で行うため。
 - `--memory` / `--cpu`はTensorFlow推論を見込んだ初期値。デプロイ後にCloud Run

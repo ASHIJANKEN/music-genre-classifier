@@ -5,8 +5,7 @@ Flutterアプリから切り離された、独立したPythonプロジェクト�
 学習用データセットを本格的に集める前に、事前学習済みモデルだけでどこまで
 判別できるか**を確認すること。
 
-2つのアプローチを試した結果、**Essentia (discogs-effnet + genre_discogs400) を
-使う方針に決定**した。CLAPは同じ理由で見送っている（詳細は下記）。
+**Essentia (discogs-effnet + genre_discogs400) を使う方針に決定**した。
 
 ## 採用: Essentia discogs-effnet + genre_discogs400（Linux/WSL専用）
 
@@ -72,7 +71,7 @@ TF_CPP_MIN_LOG_LEVEL=3 CUDA_VISIBLE_DEVICES=-1 .venv-wsl/bin/python genre_classi
   **top-1 精度 41.7%（5/12）、top-3 精度 83.3%（10/12）**
   （Discogsに実在するラベルを持つ techno/trance/tech_house/electro_house の
   12曲のみで採点。trance は5/5全問正解、外した曲もTech Trance⇔TechnoのようにDiscogs上
-  隣接するジャンルへの取り違えで、CLAPのときのような無関係な誤爆ではない）
+  隣接するジャンルへの取り違えで、無関係な誤爆ではない）
 - `Electronic---Afro Techno` に相当するクラスはDiscogsの400クラスに**存在しない**
   （Afro系は Funk/Soul・Jazz・Latin の Afrobeat/Afro-Cuban 系のみ）。この粒度が
   必要な場合は自前の学習データが必須になる。
@@ -126,7 +125,7 @@ Windows Defender ファイアウォールの標準的な「アプリの機能を
 を実行するか、`Get-NetConnectionProfile`で対象アダプタがPublicになっていないか
 確認する（自宅ルーター配下なら`Set-NetConnectionProfile -InterfaceAlias "<アダプタ名>" -NetworkCategory Private`）。
 
-セットアップ（`.venv`はCLAP実験でも使っている既存のWindows側venvを流用）:
+セットアップ（`.venv`は既存のWindows側venvを流用）:
 
 ```powershell
 cd ml
@@ -176,20 +175,3 @@ $wslIp = (wsl hostname -I).Trim().Split()[0]
 netsh interface portproxy add v4tov4 listenaddress=0.0.0.0 listenport=8000 connectaddress=$wslIp connectport=8000
 ```
 WSLのIPは再起動のたびに変わるので、その都度張り直しが必要。
-
-## 見送り: CLAP (`laion/larger_clap_music`)
-
-`embeddings.py` / `zero_shot_eval.py` に実装が残っている（PyTorch、Windows上の
-`.venv` でそのまま動く）。テキストプロンプトとの類似度だけで判定するzero-shot方式を
-試したが、以下の理由でこのタスクには不十分と判断した。
-
-- 当初、`transformers`のバージョンによってAPIが違う問題（`get_text_features`が
-  返す型、`processor`の引数名 `audios`/`audio`）や、テキスト側の `pooler_output`
-  （RoBERTaのNSP形式プーリング）が無関係な文章同士でもコサイン類似度0.999超に
-  潰れるという実装上のバグを発見し、平均プーリングに切り替えて修正した。
-- 修正後も、音声embedding自体がジャンルをまたいでコサイン類似度0.96〜0.99に
-  潰れており、これはコードの不具合ではなく `larger_clap_music` の音声表現が
-  近縁なEDMサブジャンルを解像するだけの粒度を持っていないことが原因と判明。
-  zero-shot精度は最終的に10%程度（7クラス中、ランダムは14%）で頭打ち。
-
-`prompts.json` はCLAP用のプロンプト上書き設定として残っているが、現状は使っていない。

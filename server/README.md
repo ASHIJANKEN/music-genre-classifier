@@ -30,6 +30,23 @@ server/
 Dockerビルドコンテキストは`app/`に限定しているため、`eval/`側の参照音源等がイメージに
 含まれることはない。
 
+## 実行環境について（どのターミナルを使うか）
+
+このプロジェクトはWindows機の上でWSL2とWindowsネイティブの2つの実行環境を
+使い分ける。以下、各コマンドブロックには使用するターミナルを明記しているが、
+基本方針は次の通り:
+
+| 操作 | 使うターミナル | 理由 |
+| --- | --- | --- |
+| Essentia/TensorFlow関連全般（`.venv-wsl`、`watcher.py`、`server.py`直接起動、Docker操作、gcloud CLI、Cloud Runスモークテスト用curlなど） | **WSL2 (Ubuntu) の bash** | `essentia-tensorflow`にWindows向けpip配布が無いため |
+| Windows側の中継サーバー（`server_windows.py`、Windows側`.venv`） | **Windows PowerShell** | LAN向けにポートをbindするネイティブプロセスとして設計しているため |
+| ファイアウォール/ネットワークプロファイル設定（`New-NetFirewallRule`、`netsh`、`Set-NetConnectionProfile`など） | **Windows PowerShell（管理者権限）** | Windows側の設定コマンドのため |
+
+PowerShellで動くと明記していないコマンド（`curl -F`によるmultipart
+アップロードなど）をPowerShellで実行すると、`curl`がWindowsの
+`Invoke-WebRequest`エイリアスに化けていたり引数解釈が違ったりして
+動かないことがある。迷ったら**WSLのbashで実行する**のが安全。
+
 ## 採用: Essentia discogs-effnet + genre_discogs400（Linux/WSL専用）
 
 [Essentia](https://essentia.upf.edu/) の `discogs-effnet`（1280次元の音楽埋め込み）
@@ -44,10 +61,10 @@ Dockerビルドコンテキストは`app/`に限定しているため、`eval/`�
 （Essentia）も許可する形に更新済み。分類器ヘッド自体を新たに学習する場合は
 PyTorch側で行う。
 
-### セットアップ（WSL2 / Ubuntu）
+### セットアップ（WSL2 / Ubuntu のbashターミナルで実行）
 
 ```bash
-# Windows側で完結させたい場合は WSL のシェルに入って実行する
+# PowerShellではなく、WSLのシェル（例: ターミナルで`wsl`と打って入る）で実行する
 cd /mnt/c/Users/<you>/Desktop/music-genre-classifier/server/app
 python3 -m venv .venv-wsl
 .venv-wsl/bin/pip install --upgrade pip
@@ -71,7 +88,7 @@ curl -sSL -o genre_discogs400-discogs-effnet-1.json \
 
 評価スクリプト（`server/eval/genre_classifier_eval.py`）はEssentia推論本体
 （`server/app/genre_classifier.py`）に依存するため、専用venvは作らず`app/`の
-venvを共用する:
+venvを共用する。WSLのbashターミナルで実行する:
 
 ```bash
 cd server
@@ -127,12 +144,26 @@ Windows Defender ファイアウォールが受信接続を素通しでブロッ
 **Windows上でネイティブに**動かし（`server_windows.py`）、Essentia本体の推論だけ
 WSL側の常駐プロセス（`watcher.py`）に投げる二段構成にしている。
 
-```
-スマホ → server_windows.py（Windows, 0.0.0.0:8000）
-              ↓ app/watch/incoming/ に音声ファイルを書き込み
-         watcher.py（WSL, ポーリング）が検知して分類
-              ↓ app/watch/outgoing/<id>.json に結果を書き込み
-         server_windows.py が結果ファイルをポーリングして読み取りレスポンス
+```mermaid
+sequenceDiagram
+    participant Phone as スマホ<br/>(Flutterアプリ)
+    participant Win as server_windows.py<br/>(Windows, 0.0.0.0:8000)
+    participant Watch as app/watch/<br/>(共有ディレクトリ)
+    participant WSL as watcher.py<br/>(WSL, ポーリング)
+
+    Phone->>Win: POST /classify（音声ファイル）
+    Win->>Watch: incoming/*.tmp へ書き込み→リネーム
+    loop ポーリング
+        WSL->>Watch: incoming/ を確認
+    end
+    Watch-->>WSL: 完了ファイルを検知
+    WSL->>WSL: GenreClassifier.classify()
+    WSL->>Watch: outgoing/<id>.json へ結果を書き込み
+    loop ポーリング
+        Win->>Watch: outgoing/<id>.json を確認
+    end
+    Watch-->>Win: 結果ファイルを読み取り
+    Win-->>Phone: レスポンス返却
 ```
 
 `app/watch/`はやり取り用の一時ディレクトリ（gitignore対象）で、`incoming/`に
@@ -152,7 +183,7 @@ Windows Defender ファイアウォールの標準的な「アプリの機能を
 を実行するか、`Get-NetConnectionProfile`で対象アダプタがPublicになっていないか
 確認する（自宅ルーター配下なら`Set-NetConnectionProfile -InterfaceAlias "<アダプタ名>" -NetworkCategory Private`）。
 
-セットアップ（`.venv`は既存のWindows側venvを流用）:
+セットアップ（`.venv`は既存のWindows側venvを流用。**Windows PowerShell**で実行）:
 
 ```powershell
 cd server/app
@@ -160,15 +191,16 @@ cd server/app
 ```
 
 起動は2プロセス必要（順不同でも動くが、`watcher.py`が先に上がっていないと
-分類リクエストは`/health`チェックで即503を返す）。
+分類リクエストは`/health`チェックで即503を返す）。ターミナルを2つ開き、
+片方はWSL、もう片方はWindows PowerShellにする。
 
-WSL側（推論本体、Essentiaが動く）:
+WSL側（推論本体、Essentiaが動く。**WSLのbashターミナル**で実行）:
 ```bash
 cd server/app
 TF_CPP_MIN_LOG_LEVEL=3 CUDA_VISIBLE_DEVICES=-1 .venv-wsl/bin/python watcher.py
 ```
 
-Windows側（LAN公開する中継サーバー、別ターミナルで）:
+Windows側（LAN公開する中継サーバー、別ターミナルで。**Windows PowerShell**で実行）:
 ```powershell
 cd server/app
 .venv\Scripts\uvicorn server_windows:app --host 0.0.0.0 --port 8000
@@ -190,6 +222,7 @@ watcherまで生きている）。PCのLAN IPは `ipconfig`（Wi-Fi/Ethernetア�
 WSL2のミラーネットワーキング（`.wslconfig`の`networkingMode=mirrored`）と
 Windows側のネットワークプロファイルがPrivateであることの両方が揃っている
 環境なら、`server.py`をWSL上で直接LAN公開する一段構成でも動く。
+**WSLのbashターミナル**で実行する:
 
 ```bash
 cd server/app
@@ -197,7 +230,9 @@ TF_CPP_MIN_LOG_LEVEL=3 CUDA_VISIBLE_DEVICES=-1 \
   .venv-wsl/bin/uvicorn server:app --host 0.0.0.0 --port 8000 --reload
 ```
 
-ミラーモードが使えない場合のポートフォワードによるフォールバック:
+ミラーモードが使えない場合のポートフォワードによるフォールバック。
+`netsh`はWindows側のコマンドなので**Windows PowerShell（管理者権限で起動）**
+で実行する:
 ```powershell
 $wslIp = (wsl hostname -I).Trim().Split()[0]
 netsh interface portproxy add v4tov4 listenaddress=0.0.0.0 listenport=8000 connectaddress=$wslIp connectport=8000
@@ -211,6 +246,25 @@ WSLのIPは再起動のたびに変わるので、その都度張り直しが必
 `PORT`環境変数を読む。詳細は`server.py`冒頭のdocstring参照）。この共通設計により
 `app/`配下（`Dockerfile`のビルドコンテキスト）をそのままCloud Runにデプロイできる。
 
+Cloud Run上ではLinuxコンテナがEssentiaごと直接動くため、ローカル開発のような
+Windows/WSLの二段中継（`server_windows.py` + `watcher.py`）は不要になる。
+スマホはCloud RunのURLに直接リクエストする:
+
+```mermaid
+sequenceDiagram
+    participant Phone as スマホ<br/>(Flutterアプリ)
+    participant CR as Cloud Run<br/>(server.py, コンテナ)
+
+    Note over CR: min-instances 0 のため<br/>アイドル時はインスタンス無し
+    Phone->>CR: POST https://.../classify<br/>Authorization: Bearer API_TOKEN
+    opt コールドスタート（インスタンス0からの起動時のみ）
+        CR->>CR: コンテナ起動 + GenreClassifier ロード
+    end
+    CR->>CR: _check_auth() でAPI_TOKENを検証
+    CR->>CR: GenreClassifier.classify(audio)
+    CR-->>Phone: {"primary_genre": ..., "confidences": {...}}
+```
+
 ### 前提
 
 - [gcloud CLI](https://cloud.google.com/sdk/docs/install)（WSL上にインストール、後述）
@@ -223,7 +277,9 @@ WSLのIPは再起動のたびに変わるので、その都度張り直しが必
 `.venv-wsl/`が丸ごとアップロードされてしまうため、`app/.gcloudignore`を用意
 してある。
 
-WSLへのgcloud CLIインストール:
+WSLへのgcloud CLIインストール。以降のgcloud/docker関連コマンドはすべて
+**WSLのbashターミナル**で実行する（gcloud CLIをWSL側にインストールしている
+ため、PowerShellにはgcloudが無い）:
 ```bash
 curl https://sdk.cloud.google.com | bash
 exec -l $SHELL
@@ -233,7 +289,9 @@ gcloud config set project <プロジェクトID>
 
 ### ローカルDockerビルド＆スモークテスト
 
-`gcloud run deploy`の前に、必ずローカルでビルド・動作確認する:
+`gcloud run deploy`の前に、必ずローカルでビルド・動作確認する。
+**WSLのbashターミナル**で実行する（動作確認済みのDocker EngineがWSL側に
+あるため）:
 
 ```bash
 cd server/app
@@ -241,7 +299,9 @@ docker build -t genre-classifier .
 docker run --rm -p 8080:8080 -e API_TOKEN=test-token genre-classifier
 ```
 
-別ターミナルで:
+別のWSLターミナルで（**PowerShellではなくWSLのbashを使うこと**。
+`curl -F`によるmultipartアップロードをPowerShellの`curl`（`Invoke-WebRequest`
+のエイリアス）から実行すると引数の解釈が異なり動かない）:
 ```bash
 curl http://localhost:8080/health
 curl -H "Authorization: Bearer test-token" \
@@ -250,6 +310,9 @@ curl -H "Authorization: Bearer test-token" \
 ```
 
 ### デプロイ
+
+**WSLのbashターミナル**（gcloud CLIをセットアップしたのと同じシェル）で
+実行する:
 
 ```bash
 cd server/app

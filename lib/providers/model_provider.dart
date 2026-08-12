@@ -7,6 +7,7 @@ import '../models/genre_classification.dart';
 
 const defaultServerUrl = 'http://192.168.1.2:8000';
 const _serverUrlPrefsKey = 'server_url';
+const _apiKeyPrefsKey = 'api_key';
 const _healthCheckInterval = Duration(seconds: 15);
 
 enum ConnectionStatus { unknown, checking, connected, disconnected }
@@ -15,6 +16,7 @@ class ModelProvider extends ChangeNotifier {
   CloudAPIClassifier? _classifier;
   bool _isInitialized = false;
   String _serverUrl = defaultServerUrl;
+  String _apiKey = '';
   GenreClassification? _lastClassification;
   bool _isClassifying = false;
   String? _error;
@@ -23,6 +25,7 @@ class ModelProvider extends ChangeNotifier {
 
   bool get isInitialized => _isInitialized;
   String get serverUrl => _serverUrl;
+  String get apiKey => _apiKey;
   String get modelName => _classifier?.modelName ?? 'Music Genre Classifier Server';
   GenreClassification? get lastClassification => _lastClassification;
   bool get isClassifying => _isClassifying;
@@ -36,8 +39,9 @@ class ModelProvider extends ChangeNotifier {
 
       final prefs = await SharedPreferences.getInstance();
       _serverUrl = prefs.getString(_serverUrlPrefsKey) ?? defaultServerUrl;
+      _apiKey = prefs.getString(_apiKeyPrefsKey) ?? '';
 
-      _classifier = CloudAPIClassifier(apiEndpoint: '$_serverUrl/classify');
+      _classifier = CloudAPIClassifier(apiEndpoint: '$_serverUrl/classify', apiKey: _apiKey);
       await _classifier!.initialize();
 
       _isInitialized = true;
@@ -60,7 +64,26 @@ class ModelProvider extends ChangeNotifier {
     await prefs.setString(_serverUrlPrefsKey, normalized);
 
     _serverUrl = normalized;
-    _classifier = CloudAPIClassifier(apiEndpoint: '$_serverUrl/classify');
+    _classifier = CloudAPIClassifier(apiEndpoint: '$_serverUrl/classify', apiKey: _apiKey);
+    _connectionStatus = ConnectionStatus.unknown;
+    notifyListeners();
+
+    await checkConnection();
+  }
+
+  Future<void> updateApiKey(String key) async {
+    final normalized = key.trim();
+    if (normalized == _apiKey) return;
+
+    final prefs = await SharedPreferences.getInstance();
+    if (normalized.isEmpty) {
+      await prefs.remove(_apiKeyPrefsKey);
+    } else {
+      await prefs.setString(_apiKeyPrefsKey, normalized);
+    }
+
+    _apiKey = normalized;
+    _classifier = CloudAPIClassifier(apiEndpoint: '$_serverUrl/classify', apiKey: _apiKey);
     _connectionStatus = ConnectionStatus.unknown;
     notifyListeners();
 

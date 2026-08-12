@@ -2,7 +2,7 @@
 embeddings + genre_discogs400 classification head.
 
 Linux/WSL only (Essentia has no Windows PyPI distribution). Run under the
-WSL venv: `ml/.venv-wsl`.
+WSL venv: `server/app/.venv-wsl`.
 
 genre_discogs400 predicts all 400 Discogs styles across every top-level
 genre (Jazz, Hip Hop, Rock, ...). For this app we only care about the

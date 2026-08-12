@@ -10,7 +10,7 @@ app-allow prompt for a native process, sidestepping WSL2 mirrored
 networking and the Windows network profile (Public/Private) blocking
 inbound connections to a WSL-hosted server (see README.md).
 
-Usage (Windows, in ml/.venv):
+Usage (Windows, in server/app/.venv):
     .venv\\Scripts\\uvicorn server_windows:app --host 0.0.0.0 --port 8000
 """
 

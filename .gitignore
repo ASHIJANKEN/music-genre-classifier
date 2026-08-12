@@ -51,3 +51,6 @@ server/app/__pycache__/
 server/eval/reference_audio/
 server/eval/__pycache__/
 
+# Claude Code local settings (personal environment, not for team sharing)
+.claude/settings.json
+

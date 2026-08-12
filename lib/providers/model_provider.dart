@@ -1,3 +1,5 @@
+import 'dart:async';
+
 import 'package:flutter/foundation.dart';
 import 'package:shared_preferences/shared_preferences.dart';
 import '../services/cloud_api_classifier.dart';
@@ -5,6 +7,9 @@ import '../models/genre_classification.dart';
 
 const defaultServerUrl = 'http://192.168.1.2:8000';
 const _serverUrlPrefsKey = 'server_url';
+const _healthCheckInterval = Duration(seconds: 15);
+
+enum ConnectionStatus { unknown, checking, connected, disconnected }
 
 class ModelProvider extends ChangeNotifier {
   CloudAPIClassifier? _classifier;
@@ -13,6 +18,8 @@ class ModelProvider extends ChangeNotifier {
   GenreClassification? _lastClassification;
   bool _isClassifying = false;
   String? _error;
+  ConnectionStatus _connectionStatus = ConnectionStatus.unknown;
+  Timer? _healthCheckTimer;
 
   bool get isInitialized => _isInitialized;
   String get serverUrl => _serverUrl;
@@ -20,6 +27,7 @@ class ModelProvider extends ChangeNotifier {
   GenreClassification? get lastClassification => _lastClassification;
   bool get isClassifying => _isClassifying;
   String? get error => _error;
+  ConnectionStatus get connectionStatus => _connectionStatus;
 
   Future<void> initializeModel() async {
     try {
@@ -34,6 +42,8 @@ class ModelProvider extends ChangeNotifier {
 
       _isInitialized = true;
       notifyListeners();
+
+      _startHealthChecks();
     } catch (e) {
       _error = 'Failed to initialize: $e';
       _isInitialized = false;
@@ -51,6 +61,33 @@ class ModelProvider extends ChangeNotifier {
 
     _serverUrl = normalized;
     _classifier = CloudAPIClassifier(apiEndpoint: '$_serverUrl/classify');
+    _connectionStatus = ConnectionStatus.unknown;
+    notifyListeners();
+
+    await checkConnection();
+  }
+
+  void _startHealthChecks() {
+    _healthCheckTimer?.cancel();
+    unawaited(checkConnection());
+    _healthCheckTimer = Timer.periodic(_healthCheckInterval, (_) => checkConnection());
+  }
+
+  Future<void> checkConnection() async {
+    final classifier = _classifier;
+    if (classifier == null) return;
+
+    _connectionStatus = ConnectionStatus.checking;
+    notifyListeners();
+
+    final isHealthy = await classifier.checkHealth();
+
+    // The classifier (and thus the endpoint being checked) may have changed
+    // while the health request was in flight, e.g. the user edited the
+    // server URL mid-check — discard the stale result in that case.
+    if (!identical(classifier, _classifier)) return;
+
+    _connectionStatus = isHealthy ? ConnectionStatus.connected : ConnectionStatus.disconnected;
     notifyListeners();
   }
 
@@ -112,6 +149,7 @@ class ModelProvider extends ChangeNotifier {
 
   @override
   void dispose() {
+    _healthCheckTimer?.cancel();
     _classifier?.dispose();
     super.dispose();
   }

@@ -1,7 +1,11 @@
+import 'dart:async';
 import 'dart:convert';
 import 'dart:typed_data';
 import 'package:http/http.dart' as http;
 import '../models/genre_classification.dart';
+
+const _healthCheckTimeout = Duration(seconds: 5);
+const _classifyTimeout = Duration(seconds: 30);
 
 class ClassificationException implements Exception {
   final String message;
@@ -35,6 +39,23 @@ class CloudAPIClassifier {
 
   Future<void> dispose() async {}
 
+  /// Base server URL, derived from apiEndpoint (which points at .../classify).
+  String get _baseUrl => apiEndpoint.replaceAll(RegExp(r'/classify/?$'), '');
+
+  /// Pings GET /health. Returns false on any failure (timeout, refused,
+  /// unreachable, non-200) rather than throwing, since this is used for a
+  /// best-effort connection status indicator.
+  Future<bool> checkHealth() async {
+    try {
+      final response = await http
+          .get(Uri.parse('$_baseUrl/health'))
+          .timeout(_healthCheckTimeout);
+      return response.statusCode == 200;
+    } catch (_) {
+      return false;
+    }
+  }
+
   Future<GenreClassification> classify(String audioPath) {
     return _classify(
       http.MultipartFile.fromPath('audio', audioPath),
@@ -60,7 +81,7 @@ class CloudAPIClassifier {
       }
       request.files.add(await fileFuture);
 
-      final response = await request.send();
+      final response = await request.send().timeout(_classifyTimeout);
       final responseBody = await response.stream.bytesToString();
 
       if (response.statusCode != 200) {
@@ -83,6 +104,11 @@ class CloudAPIClassifier {
       );
     } on ClassificationException {
       rethrow;
+    } on TimeoutException {
+      throw ClassificationException(
+        'Server did not respond within ${_classifyTimeout.inSeconds}s',
+        'Check that server.py is running and reachable at $_baseUrl (see ml/README.md for WSL networking setup).',
+      );
     } catch (e) {
       throw ClassificationException('Failed to reach classification server', e.toString());
     }

@@ -251,7 +251,7 @@ Cloud Run等TLS終端環境向けに、`ModelProvider._normalizeServerUrl()` は
 ### Android
 
 - `applicationId` / `namespace`: `com.example.music_genre_classifier`（テンプレートのまま、未変更。`build.gradle.kts` にTODOコメントあり）
-- 宣言パーミッション: `android.permission.INTERNET` に加え、マイク録音機能（コミット`81fa771`）に伴い `android.permission.RECORD_AUDIO` が追加された。ストレージ権限は引き続き宣言なし。
+- 宣言パーミッション: `android/app/src/main/AndroidManifest.xml`（リリースビルドに含まれる本体マニフェスト）にはマイク録音機能（コミット`81fa771`）に伴い追加された `android.permission.RECORD_AUDIO` のみが宣言されている。`android.permission.INTERNET` は本体マニフェストには存在せず、Flutterツールが生成する `src/debug/` / `src/profile/` マニフェスト（開発用、コメントに"required for development"と明記）にのみ含まれる。ストレージ権限は引き続き宣言なし。
 - `AndroidManifest.xml` の `<application>` に `android:usesCleartextTraffic="true"` を追加。推論サーバー（`server/app/server.py`）がLAN上で平文HTTP（TLSなし）で動作するための設定（Cloud Run利用時はHTTPSのため本来不要だが、LAN構成との両対応のため残されている）。
 - リリースビルドの署名設定は**引き続きデバッグ署名のまま**（`build.gradle.kts` にTODOコメントあり、未対応）
 - AGP 8.11.1 / Kotlin 2.2.20 / Java・Kotlin互換性 17（変更なし）
